@@ -1,0 +1,15 @@
+# Copy to .env and fill in.
+
+# Supabase (Project Settings → API)
+PUBLIC_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
+PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# 32 random bytes, base64. Generate with: openssl rand -base64 32
+# Encrypts stored mailbox passwords / OAuth tokens. Changing it orphans existing connections.
+MAILYR_ENCRYPTION_KEY=
+
+# Google OAuth (Gmail import). Optional.
+# Authorized redirect URI: <app origin>/accounts/connect/google/callback
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=

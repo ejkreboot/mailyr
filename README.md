@@ -1,56 +1,98 @@
-# sv
+# Mailyr
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+A web email manager: one console for all your mailboxes, with junk mail handled in bulk.
 
-## Creating a project
+- **Unified inbox** across Gmail and any IMAP/SMTP provider, plus per-mailbox views.
+- **Senders view**: every sender ranked by volume. Open one to see all of its mail, then archive, delete or block it in one action, with no rules to set up.
+- **Automated unsubscribe**: RFC 8058 one-click POST first, then `mailto:` (sent from the mailbox that received the mail), then a link for you to confirm yourself. Every attempt is logged.
+- **Block**: future mail from a blocked sender goes straight to trash on every sync.
 
-If you're seeing this, you've probably already done this step. Congrats!
+Built with SvelteKit 3 (Svelte 5), Supabase (Auth + Postgres with RLS) and Vercel.
 
-```sh
-# create a new project
-npx sv create my-app
+## How it works
+
+- Mailyr caches **message headers only** in Postgres (`messages`), which powers the unified views, search and the per-sender rollup (`sender_summary` view). Message bodies are fetched live from the provider when opened.
+- Mailbox credentials (IMAP passwords, Google refresh tokens) are encrypted with AES-256-GCM (`MAILYR_ENCRYPTION_KEY`) and stored in `mail_account_secrets`. That table has RLS on and no policies, so only the server (service role) can read it.
+- Actions (archive, delete, read, star, spam) are applied at the provider first, then mirrored in the cache.
+- Sync runs on demand: when the app opens and the last sync is older than 5 minutes, from the **Sync now** button, and after sending.
+
+```
+src/
+  env.ts                      environment variables (SvelteKit 3 defineEnvVars)
+  hooks.server.ts             Supabase session + auth guard
+  lib/styles/app.css          the unified design system (tokens + shared classes)
+  lib/server/
+    providers/                MailProvider contract, gmail.ts, imap.ts
+    accounts.ts               accounts + encrypted credentials
+    sync.ts                   provider → header cache, block rules
+    mail.ts                   message actions, bodies, sending
+    unsubscribe.ts            unsubscribe engine
+  routes/(auth)/              login, auth callback, sign out
+  routes/(app)/               mail/, senders/, compose/, accounts/, api/
+supabase/migrations/          schema, RLS, sender_summary view
 ```
 
-To recreate this project with the same configuration:
+## Setup
 
-```sh
-# recreate this project
-npx sv@1.7.1 create --template minimal --types ts --install npm scaffold
+### 1. Supabase
+
+Create a project at [supabase.com](https://supabase.com), then apply the schema:
+
+```bash
+supabase link --project-ref <your-project-ref>
 ```
 
-## Adding features
-
-Add features to your project with `sv add`:
-
-```sh
-npx sv add
+```bash
+supabase db push
 ```
 
-For example, to add Tailwind CSS:
+You can also paste `supabase/migrations/20261206000000_init.sql` into the SQL editor.
 
-```sh
-npx sv add tailwindcss
+Under **Authentication → URL Configuration**, set the Site URL to your app origin and add `<origin>/auth/callback` to the redirect URLs, so email confirmation links work.
+
+### 2. Environment
+
+Copy `.env.ex` to `.env` and fill it in:
+
+| Variable | Notes |
+| --- | --- |
+| `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY` | Project Settings → API |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server only. Used only to read and write encrypted credentials. |
+| `MAILYR_ENCRYPTION_KEY` | `openssl rand -base64 32`. If you lose or change it, every mailbox has to be reconnected. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional; needed only for Gmail OAuth. |
+
+### 3. Gmail (optional)
+
+In Google Cloud Console: enable the **Gmail API**, configure the OAuth consent screen (add yourself as a test user while the app is in testing), and create an OAuth client of type *Web application* with this authorized redirect URI:
+
+```
+<origin>/accounts/connect/google/callback
 ```
 
-## Developing
+Mailyr requests the `gmail.modify` scope (read, label, trash and send). This is a restricted scope: to publish the app to other users, Google requires app verification. Without OAuth you can still add Gmail over IMAP with an app password.
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+### 4. Run
 
-```sh
+```bash
+npm install
+```
+
+```bash
 npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
 ```
 
-## Building
+### Deploy
 
-To create a production version of your app:
+The project uses `@sveltejs/adapter-vercel` (Node 24, 60s function limit for sync). Import the repo in Vercel, add the environment variables above, and add the production origin to the Supabase and Google redirect settings.
 
-```sh
-npm run build
-```
+## Scripts
 
-You can preview the production build with `npm run preview`.
+- `npm run dev`: dev server
+- `npm run build`: production build
+- `npm run check`: svelte-check / TypeScript
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+## Limitations
+
+- Sync is pull-based and runs on request; there is no background sync or push yet.
+- Initial sync pulls the newest 250 messages per folder; older mail isn't imported yet.
+- Outlook.com and many Microsoft 365 tenants have disabled password IMAP; OAuth for Microsoft isn't implemented yet.
