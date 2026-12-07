@@ -6,6 +6,7 @@ A web email manager: one console for all your mailboxes, with junk mail handled 
 - **Senders view**: every sender ranked by volume. Open one to see all of its mail, then archive, delete or block it in one action, with no rules to set up.
 - **Automated unsubscribe**: RFC 8058 one-click POST first, then `mailto:` (sent from the mailbox that received the mail), then a link for you to confirm yourself. Every attempt is logged.
 - **Block**: future mail from a blocked sender goes straight to trash on every sync.
+- **Calendar**: a month view with your own events (create, edit, delete) plus read-only subscriptions to external calendars by iCal link (`https://` or `webcal://`). Unsubscribing removes the calendar and all of its events.
 
 Built with SvelteKit 3 (Svelte 5), Supabase (Auth + Postgres with RLS) and Vercel.
 
@@ -27,9 +28,11 @@ src/
     sync.ts                   provider → header cache, block rules
     mail.ts                   message actions, bodies, sending
     unsubscribe.ts            unsubscribe engine
+    calendar.ts               calendars, events, iCal subscriptions
+    ical.ts                   iCal feed fetch (SSRF-guarded) + parse/recurrence expansion
   routes/(auth)/              login, auth callback, sign out
-  routes/(app)/               mail/, senders/, compose/, accounts/, api/
-supabase/migrations/          schema, RLS, sender_summary view
+  routes/(app)/               mail/, senders/, calendar/, compose/, accounts/, api/
+supabase/migrations/          schema, RLS, sender_summary view, calendar tables
 ```
 
 ## Setup

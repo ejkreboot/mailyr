@@ -4,6 +4,7 @@ import { error } from '@sveltejs/kit';
 import type { Folder, MailAccount, MessageAction, MessageRow } from '#lib/types.ts';
 import { getAccount, listAccounts, withProvider } from './accounts.ts';
 import type { OutgoingMessage, ProviderMessageBody } from './providers/types.ts';
+import { check } from './db-error.ts';
 
 type Ref = Pick<MessageRow, 'id' | 'provider_message_id'>;
 type AccountRef = Ref & Pick<MessageRow, 'account_id'>;
@@ -90,7 +91,7 @@ export async function applyAction(supabase: SupabaseClient, ids: string[], actio
 			.from('messages')
 			.select('id, account_id, provider_message_id')
 			.in('id', part);
-		if (err) throw err;
+		check(err);
 		rows.push(...(data ?? []));
 	}
 	return applyToRows(supabase, rows, action);
@@ -106,13 +107,13 @@ export async function applyActionToSender(supabase: SupabaseClient, fromAddress:
 	// Moving to a folder: skip mail already there.
 	if (action.type === 'move') query = query.neq('folder', action.to);
 	const { data, error: err } = await query.limit(5000);
-	if (err) throw err;
+	check(err);
 	return applyToRows(supabase, data ?? [], action);
 }
 
 export async function getMessage(supabase: SupabaseClient, id: string): Promise<MessageRow> {
 	const { data, error: err } = await supabase.from('messages').select('*').eq('id', id).maybeSingle();
-	if (err) throw err;
+	check(err);
 	if (!data) error(404, 'Message not found');
 	return data as MessageRow;
 }

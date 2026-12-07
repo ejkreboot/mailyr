@@ -3,6 +3,7 @@ import type { MailAccount } from '#lib/types.ts';
 import { listAccounts, withProvider } from './accounts.ts';
 import type { ProviderMessageHeader } from './providers/types.ts';
 import { chunks, moveMessagesForAccount } from './mail.ts';
+import { check } from './db-error.ts';
 
 const INITIAL_LIMIT = 250;
 const CHUNK = 500;
@@ -55,7 +56,7 @@ export async function syncAccount(supabase: SupabaseClient, account: MailAccount
 			const { error } = await supabase
 				.from('messages')
 				.upsert(rows.slice(i, i + CHUNK), { onConflict: 'account_id,provider_message_id' });
-			if (error) throw error;
+			check(error);
 		}
 		summary.added = rows.length;
 
@@ -65,7 +66,7 @@ export async function syncAccount(supabase: SupabaseClient, account: MailAccount
 				.delete()
 				.eq('account_id', account.id)
 				.in('provider_message_id', ids);
-			if (error) throw error;
+			check(error);
 		}
 		summary.removed = result.removedIds.length;
 

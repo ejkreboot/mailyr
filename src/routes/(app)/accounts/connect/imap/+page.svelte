@@ -202,7 +202,6 @@
 			</button>
 			<a class="btn btn-ghost" href="/accounts">Cancel</a>
 		</div>
-		<p class="hint">Mailyr logs in to IMAP and verifies SMTP before saving. Credentials are stored encrypted.</p>
 	</form>
 </div>
 

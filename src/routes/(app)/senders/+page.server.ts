@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { applyActionToSender } from '#lib/server/mail.ts';
 import type { SenderSummary } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
+import { check } from '#lib/server/db-error.ts';
 
 const PAGE_SIZE = 50;
 const FILTERS = ['all', 'lists', 'unread', 'blocked', 'unsubscribed'] as const;
@@ -79,11 +80,11 @@ async function setRule(
 		const { error } = await supabase
 			.from('sender_rules')
 			.upsert({ user_id: userId, from_address: sender, action: 'block' }, { onConflict: 'user_id,from_address' });
-		if (error) throw error;
+		check(error);
 		return (await applyActionToSender(supabase, sender, { type: 'move', to: 'trash' })).count;
 	}
 	const { error } = await supabase.from('sender_rules').delete().eq('from_address', sender);
-	if (error) throw error;
+	check(error);
 	return 0;
 }
 

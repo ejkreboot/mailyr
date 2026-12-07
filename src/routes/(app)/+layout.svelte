@@ -89,6 +89,14 @@
 			{/if}
 
 			<div>
+				<div class="eyebrow section">Schedule</div>
+				<a class="nav-item" class:active={page.url.pathname.startsWith('/calendar')} href="/calendar">
+					<Icon name="calendar_month" />
+					<span class="grow">Calendar</span>
+				</a>
+			</div>
+
+			<div>
 				<div class="eyebrow section">Junk control</div>
 				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
 					<Icon name="group" />

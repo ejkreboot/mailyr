@@ -5,6 +5,7 @@ import { adminClient } from './supabase.ts';
 import { decryptJson, encryptJson } from './crypto.ts';
 import { createProvider } from './providers/index.ts';
 import type { AccountCredentials, MailProvider } from './providers/types.ts';
+import { check } from './db-error.ts';
 
 const ACCOUNT_COLORS = ['#7aa2ff', '#ff6b5a', '#5ee0b8', '#f5c46b', '#c792ea', '#5ccfe6'];
 
@@ -13,14 +14,14 @@ export async function listAccounts(supabase: SupabaseClient): Promise<MailAccoun
 		.from('mail_accounts')
 		.select('*')
 		.order('created_at', { ascending: true });
-	if (err) throw err;
+	check(err);
 	return (data ?? []) as MailAccount[];
 }
 
 /** Loads an account through RLS, so a user can only ever reach their own. 404s otherwise. */
 export async function getAccount(supabase: SupabaseClient, accountId: string): Promise<MailAccount> {
 	const { data, error: err } = await supabase.from('mail_accounts').select('*').eq('id', accountId).maybeSingle();
-	if (err) throw err;
+	check(err);
 	if (!data) error(404, 'Account not found');
 	return data as MailAccount;
 }
@@ -47,7 +48,7 @@ export async function saveAccount(
 			.eq('id', match.id)
 			.select('*')
 			.single();
-		if (err) throw err;
+		check(err);
 		account = data as MailAccount;
 	} else {
 		const { data, error: err } = await supabase
@@ -60,7 +61,7 @@ export async function saveAccount(
 			})
 			.select('*')
 			.single();
-		if (err) throw err;
+		check(err);
 		account = data as MailAccount;
 	}
 
@@ -72,7 +73,7 @@ async function storeCredentials(accountId: string, credentials: AccountCredentia
 	const { error: err } = await adminClient()
 		.from('mail_account_secrets')
 		.upsert({ account_id: accountId, ciphertext: encryptJson(credentials), updated_at: new Date().toISOString() });
-	if (err) throw err;
+	check(err);
 }
 
 async function loadCredentials(accountId: string): Promise<AccountCredentials> {
@@ -81,7 +82,7 @@ async function loadCredentials(accountId: string): Promise<AccountCredentials> {
 		.select('ciphertext')
 		.eq('account_id', accountId)
 		.maybeSingle();
-	if (err) throw err;
+	check(err);
 	if (!data) throw new Error('No credentials stored for this account; reconnect it.');
 	return decryptJson<AccountCredentials>(data.ciphertext);
 }
@@ -89,7 +90,7 @@ async function loadCredentials(accountId: string): Promise<AccountCredentials> {
 export async function deleteAccount(supabase: SupabaseClient, accountId: string) {
 	// RLS-scoped delete; secrets and messages cascade.
 	const { error: err } = await supabase.from('mail_accounts').delete().eq('id', accountId);
-	if (err) throw err;
+	check(err);
 }
 
 /** Opens a provider for an account the user owns. Always closes it afterwards. */

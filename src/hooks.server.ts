@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { redirect } from '@sveltejs/kit';
-import { sequence, type Handle } from '@sveltejs/kit/hooks';
+import { sequence, type Handle, type HandleServerError } from '@sveltejs/kit/hooks';
+import { toDbError } from '#lib/server/db-error.ts';
 import { PUBLIC_SUPABASE_ANON_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
 
 const PUBLIC_PATHS = ['/login', '/auth/'];
@@ -42,3 +43,10 @@ const guard: Handle = async ({ event, resolve }) => {
 };
 
 export const handle = sequence(supabase, guard);
+
+// Log unexpected errors readably (Supabase errors are plain objects that print as "[object Object]").
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+	if (kind !== 'unknown') return;
+	const err = toDbError(error);
+	console.error(`[${event.request.method} ${event.url.pathname}]`, err.stack ?? err.message);
+};

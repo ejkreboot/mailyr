@@ -566,6 +566,17 @@ a.card:hover,
 	border-color: transparent;
 	color: var(--ok);
 }
+.alert-warn {
+	background: var(--warn-soft);
+	border-color: transparent;
+	color: var(--warn);
+}
+.alert > .icon-btn {
+	width: 24px;
+	height: 24px;
+	margin: -2px calc(var(--space-2) * -1) -2px 0;
+	color: inherit;
+}
 
 .empty-state {
 	display: flex;
@@ -658,6 +669,14 @@ a.card:hover,
 	padding: var(--space-2) var(--space-3);
 	border-bottom: 1px solid var(--border);
 	min-height: 52px;
+}
+/* Thin vertical rule separating groups of toolbar actions. */
+.toolbar-sep {
+	flex: none;
+	width: 1px;
+	height: 20px;
+	margin-inline: var(--space-1);
+	background: var(--border-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {

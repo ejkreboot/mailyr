@@ -2,6 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { applyActionToSender } from '#lib/server/mail.ts';
 import { unsubscribe } from '#lib/server/unsubscribe.ts';
 import type { RequestHandler } from './$types';
+import { check } from '#lib/server/db-error.ts';
 
 /**
  * POST { sender, then?: 'archive'|'trash', block?: boolean }
@@ -26,7 +27,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			const { error: err } = await locals.supabase
 				.from('sender_rules')
 				.upsert({ user_id: locals.user.id, from_address: sender, action: 'block' }, { onConflict: 'user_id,from_address' });
-			if (err) throw err;
+			check(err);
 			moved = (moved ?? 0) + (await applyActionToSender(locals.supabase, sender, { type: 'move', to: 'trash' })).count;
 		}
 	} catch (e) {

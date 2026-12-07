@@ -14,14 +14,11 @@
 <svelte:head><title>Sign in · Mailyr</title></svelte:head>
 
 <main class="login">
-	<div class="monolith" aria-hidden="true"></div>
-
 	<section class="stack card">
 		<div class="row brand">
 			<span class="hal" style="--hal-size: 22px"></span>
 			<span class="display wordmark">Mailyr</span>
 		</div>
-		<p class="muted">Every inbox, one console. Junk dealt with in bulk.</p>
 
 		{#if form?.confirm}
 			<div class="alert alert-ok">Check {form.email} for a confirmation link, then sign in.</div>
@@ -78,17 +75,6 @@
 		position: relative;
 		overflow: hidden;
 	}
-	.monolith {
-		position: absolute;
-		width: 90px;
-		height: 400px;
-		left: 12%;
-		bottom: -40px;
-		background: linear-gradient(100deg, #000 0%, #14161c 60%, #000 100%);
-		border: 1px solid var(--border);
-		box-shadow: var(--shadow);
-		opacity: 0.8;
-	}
 	.card {
 		width: min(400px, 100%);
 		padding: var(--space-6);
@@ -100,10 +86,5 @@
 	}
 	.wordmark {
 		font-size: var(--text-lg);
-	}
-	@media (max-width: 720px) {
-		.monolith {
-			display: none;
-		}
 	}
 </style>

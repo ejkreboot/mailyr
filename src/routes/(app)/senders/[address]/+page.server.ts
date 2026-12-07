@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { applyActionToSender } from '#lib/server/mail.ts';
 import type { MessageRow, SenderSummary } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
+import { check } from '#lib/server/db-error.ts';
 
 const PAGE_SIZE = 50;
 
@@ -72,7 +73,7 @@ export const actions: Actions = {
 			const { error } = await locals.supabase
 				.from('sender_rules')
 				.upsert({ user_id: locals.user.id, from_address: sender, action: 'block' }, { onConflict: 'user_id,from_address' });
-			if (error) throw error;
+			check(error);
 			const { count } = await applyActionToSender(locals.supabase, sender, { type: 'move', to: 'trash' });
 			return { ok: true, message: `Blocked. ${count} message${count === 1 ? '' : 's'} moved to trash; future mail goes straight to trash.` };
 		} catch (e) {

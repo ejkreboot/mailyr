@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import Icon from '#lib/components/Icon.svelte';
 	import MessageList from '#lib/components/MessageList.svelte';
+	import SenderActions, { type SenderNotice } from '#lib/components/senders/SenderActions.svelte';
 	import { actOnMessages } from '#lib/api.ts';
 	import { FOLDERS, type MessageAction, type Folder } from '#lib/types.ts';
 	import type { PageProps } from './$types';
@@ -37,6 +38,7 @@
 	let busy = $state(false);
 	let syncing = $state(false);
 	let error = $state<string | null>(null);
+	let notice = $state<SenderNotice | null>(null);
 
 	// Reset selection when the view changes.
 	$effect(() => {
@@ -45,6 +47,7 @@
 		void data.accountId;
 		void data.q;
 		selected = [];
+		notice = null;
 	});
 
 	const allSelected = $derived(data.messages.length > 0 && selected.length === data.messages.length);
@@ -67,6 +70,7 @@
 		if (busy || selected.length === 0) return;
 		busy = true;
 		error = null;
+		notice = null;
 		try {
 			await actOnMessages(selected, action);
 			selected = [];
@@ -156,9 +160,25 @@
 	</nav>
 
 	{#if error}<div class="alert alert-error"><Icon name="error" /> {error}</div>{/if}
+	{#if notice}
+		<div class="alert" class:alert-ok={notice.kind === 'ok'} class:alert-warn={notice.kind === 'warn'} class:alert-error={notice.kind === 'error'} role="status">
+			<Icon name={notice.kind === 'ok' ? 'check_circle' : notice.kind === 'warn' ? 'info' : 'error'} />
+			<div class="grow stack" style="gap: var(--space-2)">
+				<span>{notice.text}</span>
+				{#if notice.links}
+					<span class="row wrap">
+						{#each notice.links as l (l.href)}
+							<a class="btn btn-sm" href={l.href} target="_blank" rel="noopener noreferrer"><Icon name="open_in_new" /> {l.label}</a>
+						{/each}
+					</span>
+				{/if}
+			</div>
+			<button class="icon-btn" aria-label="Dismiss" title="Dismiss" onclick={() => (notice = null)}><Icon name="close" /></button>
+		</div>
+	{/if}
 
 	<section class="panel">
-		<div class="toolbar">
+		<div class="toolbar wrap">
 			<input
 				type="checkbox"
 				class="checkbox"
@@ -190,12 +210,25 @@
 				{:else if data.folder !== 'sent'}
 					<button class="btn btn-sm btn-ghost" disabled={busy} onclick={() => run({ type: 'move', to: 'spam' })}><Icon name="report" /> Spam</button>
 				{/if}
+				{#if data.folder !== 'sent'}
+					<SenderActions
+						rows={selectedRows}
+						disabled={busy}
+						onresult={(n) => {
+							error = null;
+							notice = n;
+						}}
+						ondone={() => (selected = [])}
+					/>
+				{/if}
 				{#if busy}<span class="spinner"></span>{/if}
 			{/if}
 			<span class="grow"></span>
-			<span class="mono muted range">{firstIdx.toLocaleString()}–{lastIdx.toLocaleString()} of {data.total.toLocaleString()}</span>
-			<a class="icon-btn" class:disabled={data.page <= 1} aria-disabled={data.page <= 1} aria-label="Newer" title="Newer" href={data.page > 1 ? href({ page: data.page - 1 }) : undefined}><Icon name="chevron_left" /></a>
-			<a class="icon-btn" class:disabled={!hasNext} aria-disabled={!hasNext} aria-label="Older" title="Older" href={hasNext ? href({ page: data.page + 1 }) : undefined}><Icon name="chevron_right" /></a>
+			<span class="row pager">
+				<span class="mono muted range">{firstIdx.toLocaleString()}–{lastIdx.toLocaleString()} of {data.total.toLocaleString()}</span>
+				<a class="icon-btn" class:disabled={data.page <= 1} aria-disabled={data.page <= 1} aria-label="Newer" title="Newer" href={data.page > 1 ? href({ page: data.page - 1 }) : undefined}><Icon name="chevron_left" /></a>
+				<a class="icon-btn" class:disabled={!hasNext} aria-disabled={!hasNext} aria-label="Older" title="Older" href={hasNext ? href({ page: data.page + 1 }) : undefined}><Icon name="chevron_right" /></a>
+			</span>
 		</div>
 
 		{#if accounts.length === 0}
@@ -226,12 +259,18 @@
 		background: var(--acct);
 		margin-right: var(--space-1);
 	}
-	.tabs {
+	.tabs,
+	.wrap {
 		flex-wrap: wrap;
 	}
 	.sel-count,
 	.range {
 		font-size: var(--text-xs);
+	}
+	.pager {
+		flex: none;
+		gap: var(--space-1);
+		margin-left: auto;
 	}
 	.disabled {
 		pointer-events: none;

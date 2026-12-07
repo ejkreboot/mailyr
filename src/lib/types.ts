@@ -75,3 +75,37 @@ export type MessageAction =
 	| { type: 'move'; to: 'inbox' | 'archive' | 'trash' | 'spam' }
 	| { type: 'read'; value: boolean }
 	| { type: 'star'; value: boolean };
+
+// ── Calendar ────────────────────────────────────────────────────────
+
+export type CalendarKind = 'local' | 'ical';
+
+/** Row in public.calendars. */
+export interface CalendarRow {
+	id: string;
+	user_id: string;
+	kind: CalendarKind;
+	name: string;
+	color: string;
+	/** Feed URL, iCal subscriptions only. */
+	url: string | null;
+	last_synced_at: string | null;
+	sync_error: string | null;
+	created_at: string;
+}
+
+/**
+ * Row in public.calendar_events. Instants are UTC ISO strings. All-day events are UTC
+ * midnights with an exclusive end; render them by their UTC date.
+ */
+export interface CalendarEvent {
+	id: string;
+	calendar_id: string;
+	external_id: string | null;
+	title: string;
+	location: string | null;
+	description: string | null;
+	all_day: boolean;
+	starts_at: string;
+	ends_at: string;
+}
