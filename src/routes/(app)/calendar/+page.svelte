@@ -179,6 +179,13 @@
 			<span class="eyebrow">Calendar</span>
 			<h1 class="page-title">{monthTitle(data.year, data.month)}</h1>
 		</div>
+		{#if quote}
+			<figure class="quote">
+				<figcaption class="eyebrow">Quote of the day</figcaption>
+				<blockquote>{quote.text}</blockquote>
+				<cite class="muted">{quote.author}</cite>
+			</figure>
+		{/if}
 		<div class="row nav">
 			<a class="icon-btn" href="?m={monthKey(prev.year, prev.month)}" aria-label="Previous month" data-sveltekit-noscroll
 				><Icon name="chevron_left" /></a
@@ -225,13 +232,6 @@
 			</div>
 		</aside>
 
-		{#if quote}
-			<figure class="quote">
-				<figcaption class="eyebrow">Quote of the day</figcaption>
-				<blockquote>{quote.text}</blockquote>
-				<cite class="muted">{quote.author}</cite>
-			</figure>
-		{/if}
 	</div>
 </div>
 
@@ -294,21 +294,22 @@
 	.todo-slot > :global(.todos) {
 		flex: 1;
 	}
+	/* Sits in the header between the title and the month nav, so it never falls below the fold. */
 	.quote {
+		flex: 1 1 320px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-3);
-		margin: var(--space-3) 0 0;
-		padding: var(--space-5) var(--space-6);
+		gap: var(--space-1);
+		max-width: 68ch;
+		margin: 0 auto;
 		text-align: center;
 	}
 	.quote blockquote {
-		max-width: 62ch;
 		margin: 0;
-		font-size: var(--text-lg);
+		font-size: var(--text-sm);
 		font-weight: 300;
-		line-height: 1.55;
+		line-height: 1.45;
 		color: var(--text);
 	}
 	.quote blockquote::before {
@@ -318,7 +319,7 @@
 		content: '”';
 	}
 	.quote cite {
-		font-size: var(--text-sm);
+		font-size: var(--text-xs);
 		font-style: normal;
 		letter-spacing: 0.04em;
 	}
