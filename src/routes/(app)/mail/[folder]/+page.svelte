@@ -83,7 +83,6 @@
 
 	const selectedRows = $derived(data.messages.filter((m) => selected.includes(m.id)));
 	const allStarred = $derived(selectedRows.length > 0 && selectedRows.every((m) => m.is_starred));
-	const allRead = $derived(selectedRows.length > 0 && selectedRows.every((m) => m.is_read));
 
 	async function refresh() {
 		if (syncing) return;
@@ -189,7 +188,7 @@
 				onchange={(e) => (selected = e.currentTarget.checked ? data.messages.map((m) => m.id) : [])}
 			/>
 			{#if selected.length > 0}
-				<span class="mono muted sel-count">{selected.length} selected</span>
+				<span class="mono muted sel-count">{selected.length}</span>
 				{#if data.folder === 'trash' || data.folder === 'archive'}
 					<button class="btn btn-sm" disabled={busy} onclick={() => run({ type: 'move', to: 'inbox' })}><Icon name="inbox" /> Move to inbox</button>
 				{/if}
@@ -199,9 +198,6 @@
 				{#if data.folder !== 'trash'}
 					<button class="btn btn-sm" disabled={busy} onclick={() => run({ type: 'move', to: 'trash' })}><Icon name="delete" /> Delete</button>
 				{/if}
-				<button class="btn btn-sm btn-ghost" disabled={busy} onclick={() => run({ type: 'read', value: !allRead })}>
-					<Icon name={allRead ? 'mark_email_unread' : 'drafts'} /> {allRead ? 'Mark unread' : 'Mark read'}
-				</button>
 				<button class="btn btn-sm btn-ghost" disabled={busy} onclick={() => run({ type: 'star', value: !allStarred })}>
 					<Icon name="star" filled={allStarred} /> {allStarred ? 'Unstar' : 'Star'}
 				</button>

@@ -56,16 +56,27 @@
 		return list.map((s) => s.address).join('\n');
 	}
 
+	// Remembered across selections and visits.
+	const DELETE_TOO_KEY = 'mailyr:unsubscribe-delete-too';
+	let deleteToo = $state(typeof localStorage !== 'undefined' && localStorage.getItem(DELETE_TOO_KEY) === '1');
+	function rememberDeleteToo() {
+		localStorage.setItem(DELETE_TOO_KEY, deleteToo ? '1' : '0');
+	}
+
+	/** Move all mail from the given senders to trash; returns the message count. */
+	async function trashFrom(list: typeof senders) {
+		const { count } = await actOnSenders(
+			list.map((s) => s.address),
+			{ type: 'move', to: 'trash' }
+		);
+		return count;
+	}
+
 	async function sweep() {
 		if (busy || disabled || !senders.length) return;
-		const target = senders.length === 1 ? senders[0].address : `${plural(senders.length, 'sender')}:\n\n${titleFor(senders)}`;
-		if (!confirm(`Move all mail from ${target}\n\nto trash? This covers inbox, archive and spam. Trash is recoverable.`)) return;
 		busy = 'sweep';
 		try {
-			const { count } = await actOnSenders(
-				senders.map((s) => s.address),
-				{ type: 'move', to: 'trash' }
-			);
+			const count = await trashFrom(senders);
 			onresult({ kind: 'ok', text: `${plural(count, 'message')} from ${who(senders)} moved to trash.` });
 			ondone?.();
 		} catch (e) {
@@ -77,16 +88,27 @@
 
 	async function unsubscribe() {
 		if (busy || disabled || !unsubSenders.length) return;
+		const targets = unsubSenders;
+		const sweepToo = deleteToo;
 		busy = 'unsub';
 		const done: string[] = [];
 		const failed: string[] = [];
 		const links: { href: string; label: string }[] = [];
+		let trashed: number | null = null;
+		let trashError: string | null = null;
 		try {
-			for (const s of unsubSenders) {
+			for (const s of targets) {
 				const r = await unsubscribeSender(s.address, { refresh: false });
 				if (r.status === 'success') done.push(s.label);
 				else if (r.status === 'manual' && r.url) links.push({ href: r.url, label: s.label });
 				else failed.push(`${s.label}: ${r.message ?? 'failed'}`);
+			}
+			if (sweepToo) {
+				try {
+					trashed = await trashFrom(targets);
+				} catch (e) {
+					trashError = e instanceof Error ? e.message : 'Delete failed';
+				}
 			}
 		} finally {
 			await invalidate('app:mail');
@@ -95,11 +117,15 @@
 
 		const parts: string[] = [];
 		if (done.length) parts.push(`Unsubscribed from ${done.length === 1 ? done[0] : plural(done.length, 'sender')}.`);
+		if (trashed !== null) parts.push(`${plural(trashed, 'message')} from ${who(targets)} moved to trash.`);
+		if (trashError) parts.push(`Could not delete — ${trashError}.`);
 		if (links.length) parts.push(`${plural(links.length, 'sender')} need${links.length === 1 ? 's' : ''} a visit to finish:`);
 		if (failed.length) parts.unshift(`Could not unsubscribe — ${failed.join('; ')}.`);
-		const kind = failed.length && !done.length && !links.length ? 'error' : failed.length || links.length ? 'warn' : 'ok';
+		const problems = failed.length + (trashError ? 1 : 0);
+		const progress = done.length + links.length + (trashed !== null ? 1 : 0);
+		const kind = problems && !progress ? 'error' : problems || links.length ? 'warn' : 'ok';
 		onresult({ kind, text: parts.join(' '), links: links.length ? links : undefined });
-		if (done.length || links.length) ondone?.();
+		if (progress) ondone?.();
 	}
 </script>
 
@@ -115,14 +141,20 @@
 		{senders.length === 1 ? 'Delete from sender' : `Delete from ${senders.length} senders`}
 	</button>
 	{#if unsubSenders.length}
-		<button
-			class="btn btn-sm"
-			disabled={disabled || busy !== null}
-			title="Unsubscribe from {titleFor(unsubSenders)}"
-			onclick={unsubscribe}
-		>
-			{#if busy === 'unsub'}<span class="spinner"></span>{:else}<Icon name="unsubscribe" />{/if}
-			{unsubSenders.length === 1 ? 'Unsubscribe' : `Unsubscribe (${unsubSenders.length})`}
-		</button>
+		<span class="split-btn" class:split-btn-disabled={disabled || busy !== null}>
+			<button
+				class="btn btn-sm"
+				disabled={disabled || busy !== null}
+				title="Unsubscribe from {titleFor(unsubSenders)}{deleteToo ? ' and move their mail to trash' : ''}"
+				onclick={unsubscribe}
+			>
+				{#if busy === 'unsub'}<span class="spinner"></span>{:else}<Icon name="unsubscribe" />{/if}
+				{unsubSenders.length === 1 ? 'Unsubscribe' : `Unsubscribe (${unsubSenders.length})`}
+			</button>
+			<label class="split-btn-option" title="Also move all mail from {titleFor(unsubSenders)} to trash">
+				<input type="checkbox" class="checkbox" bind:checked={deleteToo} onchange={rememberDeleteToo} disabled={disabled || busy !== null} />
+				Delete from sender
+			</label>
+		</span>
 	{/if}
 {/if}
