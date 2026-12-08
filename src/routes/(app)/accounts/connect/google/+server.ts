@@ -25,5 +25,5 @@ export const GET: RequestHandler = ({ url, cookies }) => {
 		include_granted_scopes: 'true',
 		state
 	});
-	redirect(303, `https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+	redirect(303, `https://accounts.google.com/o/oauth2/v2/auth?${params}`, { external: ['https://accounts.google.com'] });
 };
