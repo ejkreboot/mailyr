@@ -7,21 +7,37 @@ import type {
 	MailProvider,
 	OutgoingMessage,
 	ProviderContext,
-	ProviderMessageHeader,
 	SyncOptions,
 	SyncResult
 } from './types.ts';
 import { base64urlEncode, decodeCalendarPart, extractBody, toHeader, type GmailMessage } from './gmail/parse.ts';
+import { isRateLimited, limiterFor, MESSAGE_METADATA_COST, quotaCost, rateLimitInfo } from './gmail/quota.ts';
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const METADATA_HEADERS = ['From', 'To', 'Cc', 'Subject', 'Date', 'List-Unsubscribe', 'List-Unsubscribe-Post', 'List-Id', 'Message-ID'];
 const CONCURRENCY = 12;
 const MAX_TRIES = 4;
+const MAX_RATE_LIMITED_TRIES = 4;
+/** Longest wait for a quota window to reset before retrying; Vercel functions stop at 60 s. */
+const MAX_QUOTA_WAIT_MS = 30_000;
+/**
+ * First-sync size per folder, capped below the caller's limit. Each message costs 20 quota units
+ * to fetch, against 6,000 a minute per user, so the first sync is spread over several runs.
+ */
+const INITIAL_FOLDER_CAP: Partial<Record<Folder, number>> = { sent: 150, archive: 150, spam: 50, trash: 50 };
+/**
+ * Message fetches per sync run, in quota units and time: what fits in one quota minute and well
+ * inside a 60 s function. Messages left over are fetched by the next sync.
+ */
+const RUN_BUDGET_UNITS = 3_600;
+const RUN_BUDGET_MS = 35_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 class HistoryExpired extends Error {}
+/** Gmail kept refusing requests for quota; the caller can stop and continue later. */
+class RateLimited extends Error {}
 
 export async function refreshGoogleToken(refreshToken: string): Promise<{ accessToken: string; expiresAt: number }> {
 	if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) throw new Error('Google OAuth is not configured on this server.');
@@ -51,6 +67,8 @@ export async function refreshGoogleToken(refreshToken: string): Promise<{ access
 
 export function createGmailProvider(credentials: GmailCredentials, ctx: ProviderContext): MailProvider {
 	let creds = { ...credentials };
+	// Requests are paced to stay under Gmail's per-user quota (see gmail/quota.ts).
+	const quota = limiterFor(ctx.accountEmail);
 
 	async function accessToken(force = false): Promise<string> {
 		if (!force && creds.accessToken && creds.expiresAt && creds.expiresAt - Date.now() > 60_000) return creds.accessToken;
@@ -62,8 +80,10 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 
 	async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; query?: URLSearchParams } = {}): Promise<T> {
 		const url = `${API}${path}${init.query ? `?${init.query}` : ''}`;
+		const cost = quotaCost(init.method ?? 'GET', path, init.query);
 		let refreshedOn401 = false;
 		for (let attempt = 1; ; attempt++) {
+			await quota.take(cost);
 			const token = await accessToken();
 			const res = await fetch(url, {
 				method: init.method ?? 'GET',
@@ -82,29 +102,84 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 				await accessToken(true);
 				continue;
 			}
-			if ((res.status === 429 || res.status >= 500) && attempt < MAX_TRIES) {
+			const text = await res.text().catch(() => '');
+			let err: { error?: { message?: string } } | null = null;
+			try {
+				err = JSON.parse(text);
+			} catch {
+				err = null;
+			}
+			const limited = isRateLimited(res.status, err);
+			if (limited) {
+				// Slow down to the project's actual limit, and hold every request for this mailbox
+				// until the quota window resets.
+				const info = rateLimitInfo(err);
+				if (info.perMinute) quota.fitLimit(info.perMinute);
+				const retryAfter = Number(res.headers.get('retry-after'));
+				const wait = info.windowEndsAt
+					? info.windowEndsAt - Date.now()
+					: Number.isFinite(retryAfter) && retryAfter > 0
+						? retryAfter * 1000
+						: 1000 * 2 ** (attempt - 1);
+				if (attempt < MAX_RATE_LIMITED_TRIES && wait <= MAX_QUOTA_WAIT_MS) {
+					quota.pause(Math.max(wait, 0) + 250 + Math.random() * 250);
+					continue;
+				}
+			} else if (res.status >= 500 && attempt < MAX_TRIES) {
 				const retryAfter = Number(res.headers.get('retry-after'));
 				await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 8000) : 500 * 2 ** (attempt - 1));
 				continue;
 			}
-			const err = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
 			const msg = err?.error?.message ?? res.statusText;
 			if (res.status === 404 && path.startsWith('/history')) throw new HistoryExpired(msg);
+			if (limited) throw new RateLimited('Gmail is limiting requests for this account right now. Try again in a minute.');
 			throw new Error(`Gmail API error (${res.status}): ${msg}`);
 		}
 	}
 
-	async function pool<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
-		const out: R[] = new Array(items.length);
+	/**
+	 * Fetches headers for queued message ids, in order, until the run's quota or time budget is
+	 * spent or Gmail starts refusing. Returns what it got and the ids still to fetch.
+	 */
+	async function fetchQueue(queue: string[], deadline: number) {
+		const fetched: GmailMessage[] = [];
+		const gone: string[] = [];
+		const done = new Set<string>();
+		let units = RUN_BUDGET_UNITS;
 		let next = 0;
-		const workers = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
-			while (next < items.length) {
-				const i = next++;
-				out[i] = await fn(items[i]);
+		let stop = false;
+		let failure: unknown = null;
+		const worker = async () => {
+			while (!stop && next < queue.length) {
+				if (units < MESSAGE_METADATA_COST || Date.now() > deadline) break;
+				const id = queue[next++];
+				units -= MESSAGE_METADATA_COST;
+				try {
+					const m = await fetchMetadata(id);
+					if (m) fetched.push(m);
+					else gone.push(id);
+					done.add(id);
+				} catch (e) {
+					stop = true;
+					if (!(e instanceof RateLimited)) failure ??= e;
+				}
 			}
-		});
-		await Promise.all(workers);
-		return out;
+		};
+		await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+		// A failure that stopped all progress is reported; otherwise the rest waits for the next run.
+		if (failure && !done.size) throw failure;
+		return { fetched, gone, remaining: queue.filter((id) => !done.has(id)) };
+	}
+
+	/** Fetches the queue and builds the result; unfetched ids are kept in state as `backfill`. */
+	async function drain(queue: string[], historyId: string, deleted: Set<string>, deadline: number): Promise<SyncResult> {
+		const { fetched, gone, remaining } = await fetchQueue(queue, deadline);
+		return {
+			messages: fetched.map(toHeader),
+			removedIds: [...new Set([...deleted, ...gone])],
+			state: remaining.length ? { historyId, backfill: remaining } : { historyId },
+			pending: remaining.length
+		};
 	}
 
 	async function listIds(folder: Folder, limit: number): Promise<string[]> {
@@ -149,22 +224,19 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 	}
 
 	async function initialSync(options: SyncOptions): Promise<SyncResult> {
+		const deadline = Date.now() + RUN_BUDGET_MS;
 		const profile = await api<{ historyId: string }>('/profile');
-		const lists = await Promise.all(options.folders.map((f) => listIds(f, options.initialLimit)));
+		const lists = await Promise.all(
+			options.folders.map((f) => listIds(f, Math.min(options.initialLimit, INITIAL_FOLDER_CAP[f] ?? options.initialLimit)))
+		);
+		// Folders in the caller's order (inbox first), newest first within each.
 		const ids = [...new Set(lists.flat())];
-		const fetched = await pool(ids, fetchMetadata);
-		const messages: ProviderMessageHeader[] = [];
-		let historyId: string | undefined = profile.historyId;
-		for (const m of fetched) {
-			if (!m) continue;
-			messages.push(toHeader(m));
-			historyId = maxHistory(historyId, m.historyId);
-		}
 		// The profile historyId was captured before listing, so changes made during the sync are replayed next time.
-		return { messages, removedIds: [], state: { historyId: profile.historyId } };
+		return drain(ids, profile.historyId, new Set(), deadline);
 	}
 
-	async function incrementalSync(startHistoryId: string): Promise<SyncResult> {
+	async function incrementalSync(startHistoryId: string, backfill: string[]): Promise<SyncResult> {
+		const deadline = Date.now() + RUN_BUDGET_MS;
 		const touched = new Set<string>();
 		const deleted = new Set<string>();
 		let latest = startHistoryId;
@@ -194,14 +266,9 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 			pageToken = r.nextPageToken;
 		} while (pageToken);
 
-		const fetched = await pool([...touched], async (id) => ({ id, m: await fetchMetadata(id) }));
-		const messages: ProviderMessageHeader[] = [];
-		const removedIds = new Set(deleted);
-		for (const { id, m } of fetched) {
-			if (m) messages.push(toHeader(m));
-			else removedIds.add(id);
-		}
-		return { messages, removedIds: [...removedIds], state: { historyId: latest } };
+		// Recent changes first, then whatever an earlier first sync left to fetch.
+		const queue = [...touched, ...backfill.filter((id) => !touched.has(id) && !deleted.has(id))];
+		return drain(queue, latest, deleted, deadline);
 	}
 
 	async function batchModify(ids: string[], add: string[], remove: string[]) {
@@ -220,9 +287,10 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 
 		async sync(state, options) {
 			const historyId = typeof state?.historyId === 'string' ? state.historyId : undefined;
+			const backfill = Array.isArray(state?.backfill) ? state.backfill.filter((id): id is string => typeof id === 'string') : [];
 			if (!historyId) return initialSync(options);
 			try {
-				return await incrementalSync(historyId);
+				return await incrementalSync(historyId, backfill);
 			} catch (e) {
 				if (e instanceof HistoryExpired) return initialSync(options);
 				throw e;

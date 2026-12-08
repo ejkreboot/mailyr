@@ -14,6 +14,8 @@ export interface SyncSummary {
 	added: number;
 	removed: number;
 	blocked: number;
+	/** Messages still to fetch; syncing again continues. */
+	pending: number;
 	error: string | null;
 }
 
@@ -41,8 +43,25 @@ function toRow(account: MailAccount, m: ProviderMessageHeader) {
 	};
 }
 
-export async function syncAccount(supabase: SupabaseClient, account: MailAccount): Promise<SyncSummary> {
-	const summary: SyncSummary = { accountId: account.id, email: account.email, added: 0, removed: 0, blocked: 0, error: null };
+/** Syncs in progress in this process, by account id. */
+const inFlight = new Map<string, Promise<SyncSummary>>();
+
+/**
+ * Syncs one account. A sync already running for the account (the app starts one on open, and
+ * "Sync now" can be clicked meanwhile) is joined rather than duplicated, so the provider's rate
+ * limits aren't spent twice.
+ */
+export function syncAccount(supabase: SupabaseClient, account: MailAccount): Promise<SyncSummary> {
+	let run = inFlight.get(account.id);
+	if (!run) {
+		run = runSync(supabase, account).finally(() => inFlight.delete(account.id));
+		inFlight.set(account.id, run);
+	}
+	return run;
+}
+
+async function runSync(supabase: SupabaseClient, account: MailAccount): Promise<SyncSummary> {
+	const summary: SyncSummary = { accountId: account.id, email: account.email, added: 0, removed: 0, blocked: 0, pending: 0, error: null };
 	try {
 		const result = await withProvider(account, (p) =>
 			p.sync(account.sync_state ?? {}, {
@@ -69,6 +88,7 @@ export async function syncAccount(supabase: SupabaseClient, account: MailAccount
 			check(error);
 		}
 		summary.removed = result.removedIds.length;
+		summary.pending = result.pending ?? 0;
 
 		summary.blocked = await applyBlockRules(supabase, account);
 

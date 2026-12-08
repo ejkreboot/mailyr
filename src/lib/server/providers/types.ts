@@ -60,6 +60,8 @@ export interface SyncResult {
 	removedIds: string[];
 	/** Opaque state persisted to mail_accounts.sync_state and handed back next sync. */
 	state: Record<string, unknown>;
+	/** Messages still to fetch (rate-limited providers); the next sync continues with them. */
+	pending?: number;
 }
 
 export interface OutgoingMessage {

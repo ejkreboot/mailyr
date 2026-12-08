@@ -21,12 +21,19 @@
 	const totalUnread = $derived(Object.values(data.unread).reduce((a, b) => a + b, 0));
 	const currentAccount = $derived(page.url.searchParams.get('account'));
 
+	/** A first Gmail sync arrives in parts, one Gmail quota minute apart. */
+	const FOLLOW_UP_MS = 65_000;
+	let followUp: ReturnType<typeof setTimeout> | undefined;
+
 	async function sync() {
 		if (syncing) return;
 		syncing = true;
+		clearTimeout(followUp);
 		try {
-			await fetch('/api/sync', { method: 'POST' });
+			const res = await fetch('/api/sync', { method: 'POST' });
+			const body = await res.json().catch(() => null);
 			await invalidateAll();
+			if (body?.results?.some((r: { pending?: number }) => (r.pending ?? 0) > 0)) followUp = setTimeout(sync, FOLLOW_UP_MS);
 		} finally {
 			syncing = false;
 		}
@@ -37,6 +44,7 @@
 			(a) => !a.last_synced_at || Date.now() - new Date(a.last_synced_at).getTime() > 5 * 60_000
 		);
 		if (stale && data.accounts.length) sync();
+		return () => clearTimeout(followUp);
 	});
 
 	$effect(() => {

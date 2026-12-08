@@ -66,11 +66,17 @@ Copy `.env.ex` to `.env` and fill it in:
 
 ### 3. Gmail (optional)
 
-In Google Cloud Console: enable the **Gmail API**, configure the OAuth consent screen (add yourself as a test user while the app is in testing), and create an OAuth client of type *Web application* with this authorized redirect URI:
+In Google Cloud Console, in the project that holds your OAuth client:
+
+1. **Enable the Gmail API** (APIs & Services → Library → Gmail API → Enable). Mailyr reads, syncs and sends Gmail through this API, not IMAP. Without it, connecting a Gmail account fails on the Accounts page with "Could not read your Gmail profile: Gmail API has not been used in project … or it is disabled". After you enable it, Google can take a few minutes to apply the change before you retry.
+2. Configure the OAuth consent screen. While the app is in testing, add yourself as a test user.
+3. Create an OAuth client of type *Web application* with this authorized redirect URI:
 
 ```
 <origin>/accounts/connect/google/callback
 ```
+
+**Quota.** Since May 2026, Google limits each user to 6,000 Gmail API quota units a minute, and this can't be raised for standard projects ([quota reference](https://developers.google.com/workspace/gmail/api/reference/quota)). Fetching one message's headers costs 20 units, so Mailyr paces its requests to stay under the limit. A new Gmail account's first sync (the latest 250 inbox messages, plus fewer from sent, archive, spam and trash) arrives in parts over a few minutes. While the app is open it continues automatically about once a minute; otherwise the next sync picks up where the last one stopped.
 
 Mailyr requests the `gmail.modify` scope (read, label, trash and send). This is a restricted scope: to publish the app to other users, Google requires app verification. Without OAuth you can still add Gmail over IMAP with an app password.
 
