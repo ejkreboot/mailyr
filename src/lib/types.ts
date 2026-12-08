@@ -126,3 +126,11 @@ export interface InvitePreview {
 	/** Month of `event` in the calendar, `YYYY-MM`. */
 	month: string | null;
 }
+
+// ── To-dos ──────────────────────────────────────────────────────────
+
+/** Row in public.todos, in list order. */
+export interface Todo {
+	id: string;
+	title: string;
+}

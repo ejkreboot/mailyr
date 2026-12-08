@@ -16,6 +16,7 @@ import {
 	updateCalendar,
 	updateEvent
 } from '#lib/server/calendar.ts';
+import { listTodos } from '#lib/server/todos.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const DAY_MS = 86_400_000;
@@ -35,8 +36,12 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 	const from = new Date(Date.UTC(year, month - 1, 1) - 8 * DAY_MS);
 	const to = new Date(Date.UTC(year, month, 1) + 15 * DAY_MS);
 
-	const [calendars, events] = await Promise.all([listCalendars(locals.supabase), listEvents(locals.supabase, from, to)]);
-	return { year, month, calendars, events, colors: CALENDAR_COLORS };
+	const [calendars, events, todos] = await Promise.all([
+		listCalendars(locals.supabase),
+		listEvents(locals.supabase, from, to),
+		listTodos(locals.supabase)
+	]);
+	return { year, month, calendars, events, todos, colors: CALENDAR_COLORS };
 };
 
 /** Runs an action body, turning input problems into a 400 the page can show. */

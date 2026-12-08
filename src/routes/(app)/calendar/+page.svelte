@@ -4,6 +4,8 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import CalendarList from '#lib/components/calendar/CalendarList.svelte';
 	import EventDialog from '#lib/components/calendar/EventDialog.svelte';
+	import TodoList from '#lib/components/todos/TodoList.svelte';
+	import { quoteOfTheDay } from '#lib/quotes.ts';
 	import {
 		eventDays,
 		localDayKey,
@@ -41,6 +43,7 @@
 	const prev = $derived(shiftMonth(data.year, data.month, -1));
 	const next = $derived(shiftMonth(data.year, data.month, 1));
 	const colorOf = $derived(new Map(data.calendars.map((c) => [c.id, c.color])));
+	const quote = $derived(today ? quoteOfTheDay(today) : null);
 
 	interface Placed {
 		event: CalendarEvent;
@@ -215,9 +218,20 @@
 			</div>
 		</section>
 
-		<aside>
+		<aside class="side">
 			<CalendarList bind:this={calendarList} calendars={data.calendars} colors={data.colors} bind:hidden {syncing} />
+			<div class="todo-slot">
+				<TodoList todos={data.todos} />
+			</div>
 		</aside>
+
+		{#if quote}
+			<figure class="quote">
+				<figcaption class="eyebrow">Quote of the day</figcaption>
+				<blockquote>{quote.text}</blockquote>
+				<cite class="muted">{quote.author}</cite>
+			</figure>
+		{/if}
 	</div>
 </div>
 
@@ -256,10 +270,60 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 280px;
 		gap: var(--space-5);
-		align-items: start;
 	}
 	.month {
+		display: flex;
+		flex-direction: column;
 		overflow: hidden;
+	}
+	/* The to-do list fills the space under Calendars, so the side column ends level with the month. */
+	.side {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-5);
+		min-width: 0;
+	}
+	.todo-slot {
+		flex: 1;
+		/* Its contents don't stretch the row: the month sets the height, the list scrolls inside. */
+		contain: size;
+		min-height: 240px;
+		display: flex;
+		flex-direction: column;
+	}
+	.todo-slot > :global(.todos) {
+		flex: 1;
+	}
+	.quote {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-3);
+		margin: var(--space-3) 0 0;
+		padding: var(--space-5) var(--space-6);
+		text-align: center;
+	}
+	.quote blockquote {
+		max-width: 62ch;
+		margin: 0;
+		font-size: var(--text-lg);
+		font-weight: 300;
+		line-height: 1.55;
+		color: var(--text);
+	}
+	.quote blockquote::before {
+		content: '“';
+	}
+	.quote blockquote::after {
+		content: '”';
+	}
+	.quote cite {
+		font-size: var(--text-sm);
+		font-style: normal;
+		letter-spacing: 0.04em;
+	}
+	.quote cite::before {
+		content: '— ';
 	}
 	.weekdays,
 	.grid {
@@ -271,6 +335,7 @@
 		border-bottom: 1px solid var(--border);
 	}
 	.grid {
+		flex: 1;
 		grid-template-rows: repeat(var(--weeks), minmax(118px, 1fr));
 	}
 	.cell {
@@ -448,6 +513,11 @@
 	@media (max-width: 1100px) {
 		.layout {
 			grid-template-columns: 1fr;
+		}
+		.todo-slot {
+			contain: none;
+			min-height: 0;
+			max-height: 480px;
 		}
 	}
 	@media (max-width: 640px) {
