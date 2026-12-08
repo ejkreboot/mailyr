@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { error } from '@sveltejs/kit';
-import type { CalendarEvent, CalendarRow } from '#lib/types.ts';
+import type { CalendarEvent, CalendarRow, InvitePreview } from '#lib/types.ts';
 import { check } from './db-error.ts';
-import { fetchFeed, normalizeFeedUrl, parseFeed, type ParsedFeed } from './ical.ts';
+import { fetchFeed, normalizeFeedUrl, parseFeed, type ParsedEvent, type ParsedFeed } from './ical.ts';
 
 export const CALENDAR_COLORS = ['#7aa2ff', '#ff6b5a', '#5ee0b8', '#f5c46b', '#c792ea', '#5ccfe6', '#f78c6c', '#a3be8c'];
 
@@ -70,7 +70,7 @@ export async function subscribeCalendar(
 
 	let feed: ParsedFeed;
 	try {
-		feed = parseFeed(await fetchFeed(url), feedWindow());
+		feed = parseFeed(await fetchFeed(url), { window: feedWindow() });
 	} catch (e) {
 		throw new CalendarInputError(`Couldn’t load that calendar: ${(e as Error).message}`);
 	}
@@ -93,7 +93,7 @@ export async function syncCalendar(sb: SupabaseClient, calendar: CalendarRow): P
 	if (calendar.kind !== 'ical' || !calendar.url) return { count: 0 };
 	let feed: ParsedFeed;
 	try {
-		feed = parseFeed(await fetchFeed(calendar.url), feedWindow());
+		feed = parseFeed(await fetchFeed(calendar.url), { window: feedWindow() });
 	} catch (e) {
 		const message = (e as Error).message;
 		await sb.from('calendars').update({ sync_error: message, last_synced_at: new Date().toISOString() }).eq('id', calendar.id);
@@ -142,6 +142,166 @@ async function writeFeed(sb: SupabaseClient, calendar: CalendarRow, feed: Parsed
 	const { error: updErr } = await sb.from('calendars').update({ last_synced_at: now, sync_error: null }).eq('id', calendar.id);
 	check(updErr);
 	return rows.length;
+}
+
+// ── .ics import ─────────────────────────────────────────────────────
+
+/** Total upload size; Vercel caps request bodies at 4.5 MB. */
+export const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
+const PAGE = 1000;
+const IN_CHUNK = 200;
+const IMPORTED_COLUMNS = 'id, external_id, title, location, description, all_day, starts_at, ends_at';
+
+/** Counts: `updated` only includes events whose details actually changed. */
+export type ImportResult = Pick<InvitePreview, 'calendar' | 'added' | 'updated' | 'removed'>;
+
+type ImportedRow = Omit<CalendarEvent, 'calendar_id'> & { external_id: string };
+
+interface ImportPlan extends ImportResult {
+	calendarId: string;
+	/** New and changed events to upsert. */
+	writes: (ParsedEvent & { calendar_id: string })[];
+	/** Stored events the data cancels or no longer contains. */
+	stale: ImportedRow[];
+	events: ParsedEvent[];
+}
+
+/**
+ * Works out what importing .ics data into the local calendar would change, without changing it.
+ * Events keep `UID|start` as their external_id, so importing the same data again, or an updated
+ * invite, updates them instead of adding copies; occurrences an updated or cancelled invite no
+ * longer contains are removed.
+ */
+async function planImport(sb: SupabaseClient, files: { name: string; text: string }[]): Promise<ImportPlan> {
+	const feeds: ParsedFeed[] = [];
+	for (const f of files) {
+		try {
+			feeds.push(parseFeed(f.text, { window: feedWindow(), windowSingles: false }));
+		} catch (e) {
+			throw new CalendarInputError(`${f.name}: ${(e as Error).message}.`);
+		}
+	}
+	// Later files win when the same occurrence appears twice.
+	const events = new Map(feeds.flatMap((f) => f.events).map((e) => [e.external_id, e]));
+	const series = new Set(feeds.flatMap((f) => f.series));
+	const removed = feeds.flatMap((f) => f.removed);
+	if (!events.size && !removed.length) throw new CalendarInputError('No events found in that file.');
+	const cancelledUids = new Set(removed.filter((r) => r.at === null).map((r) => r.uid));
+	const retracted = new Set(removed.filter((r) => r.at !== null).map((r) => `${r.uid}|${r.at}`));
+
+	const calendar = (await listCalendars(sb)).find((c) => c.kind === 'local')!;
+
+	// Ids of everything earlier imports left in the local calendar...
+	const index: { id: string; external_id: string }[] = [];
+	for (let from = 0; ; from += PAGE) {
+		const { data, error: err } = await sb
+			.from('calendar_events')
+			.select('id, external_id')
+			.eq('calendar_id', calendar.id)
+			.not('external_id', 'is', null)
+			.order('id')
+			.range(from, from + PAGE - 1);
+		check(err, 'Loading imported events');
+		index.push(...(data ?? []));
+		if ((data?.length ?? 0) < PAGE) break;
+	}
+	// ...then the details of those this data touches.
+	const uidOf = (externalId: string) => externalId.slice(0, externalId.lastIndexOf('|'));
+	const isStale = (externalId: string) => {
+		const uid = uidOf(externalId);
+		return series.has(uid) || cancelledUids.has(uid) || retracted.has(externalId.replace(/#\d+$/, ''));
+	};
+	const touched = index.filter((r) => events.has(r.external_id) || isStale(r.external_id)).map((r) => r.id);
+	const existing = new Map<string, ImportedRow>();
+	for (let i = 0; i < touched.length; i += IN_CHUNK) {
+		const { data, error: err } = await sb.from('calendar_events').select(IMPORTED_COLUMNS).in('id', touched.slice(i, i + IN_CHUNK));
+		check(err, 'Loading imported events');
+		for (const row of (data ?? []) as ImportedRow[]) existing.set(row.external_id, row);
+	}
+
+	const sameAs = (e: ParsedEvent, row: ImportedRow) =>
+		e.title === row.title &&
+		e.location === row.location &&
+		e.description === row.description &&
+		e.all_day === row.all_day &&
+		Date.parse(e.starts_at) === Date.parse(row.starts_at) &&
+		Date.parse(e.ends_at) === Date.parse(row.ends_at);
+
+	const writes: ImportPlan['writes'] = [];
+	let updated = 0;
+	for (const e of events.values()) {
+		const row = existing.get(e.external_id);
+		if (row && sameAs(e, row)) continue;
+		if (row) updated++;
+		writes.push({ ...e, calendar_id: calendar.id });
+	}
+	const stale = [...existing.values()].filter((r) => !events.has(r.external_id));
+
+	return {
+		calendar: calendar.name,
+		calendarId: calendar.id,
+		added: writes.length - updated,
+		updated,
+		removed: stale.length,
+		writes,
+		stale,
+		events: [...events.values()]
+	};
+}
+
+/** Imports .ics data (meeting invites or an exported calendar) into the local calendar. */
+export async function importIcs(sb: SupabaseClient, files: { name: string; text: string }[]): Promise<ImportResult> {
+	const { calendar, added, updated, removed, writes, stale } = await planImport(sb, files);
+	const now = new Date().toISOString();
+	for (let i = 0; i < writes.length; i += UPSERT_CHUNK) {
+		const { error: err } = await sb
+			.from('calendar_events')
+			.upsert(
+				writes.slice(i, i + UPSERT_CHUNK).map((w) => ({ ...w, updated_at: now })),
+				{ onConflict: 'calendar_id,external_id' }
+			);
+		check(err, 'Saving imported events');
+	}
+	const staleIds = stale.map((r) => r.id);
+	for (let i = 0; i < staleIds.length; i += IN_CHUNK) {
+		const { error: err } = await sb.from('calendar_events').delete().in('id', staleIds.slice(i, i + IN_CHUNK));
+		check(err, 'Removing cancelled events');
+	}
+	return { calendar, added, updated, removed };
+}
+
+/**
+ * Previews an email's invite, or returns null when it isn't one worth offering: replies and
+ * counter-proposals from attendees (METHOD:REPLY etc.) and data with nothing in it.
+ */
+export async function previewInvite(sb: SupabaseClient, ics: string): Promise<InvitePreview | null> {
+	const method = /^METHOD:(.*)$/im.exec(ics)?.[1].trim().toUpperCase();
+	if (method && !['REQUEST', 'PUBLISH', 'CANCEL', 'ADD'].includes(method)) return null;
+	let plan: ImportPlan;
+	try {
+		plan = await planImport(sb, [{ name: 'Invite', text: ics }]);
+	} catch (e) {
+		if (e instanceof CalendarInputError) return null;
+		throw e;
+	}
+	const now = Date.now();
+	const pick = (list: Pick<CalendarEvent, 'title' | 'location' | 'all_day' | 'starts_at' | 'ends_at'>[]) => {
+		const sorted = [...list].sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+		const e = sorted.find((x) => Date.parse(x.ends_at) >= now) ?? sorted[0];
+		return e ? { title: e.title, location: e.location, all_day: e.all_day, starts_at: e.starts_at, ends_at: e.ends_at } : null;
+	};
+	const event = pick(plan.events) ?? pick(plan.stale);
+	const at = event ? new Date(event.starts_at) : null;
+	return {
+		calendar: plan.calendar,
+		added: plan.added,
+		updated: plan.updated,
+		removed: plan.removed,
+		cancellation: !plan.events.length,
+		event,
+		occurrences: plan.events.length,
+		month: at ? `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, '0')}` : null
+	};
 }
 
 function feedWindow() {

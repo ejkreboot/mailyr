@@ -77,7 +77,7 @@ export function shortTime(iso: string | Date): string {
 }
 
 /** Human range for the event details view. */
-export function describeRange(ev: CalendarEvent): string {
+export function describeRange(ev: Pick<CalendarEvent, 'all_day' | 'starts_at' | 'ends_at'>): string {
 	const dateFmt = (d: Date, utc: boolean) =>
 		d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', ...(utc && { timeZone: 'UTC' }) });
 	const start = new Date(ev.starts_at);

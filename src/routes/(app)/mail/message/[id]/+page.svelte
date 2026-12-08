@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import Icon from '#lib/components/Icon.svelte';
 	import EmailFrame from '#lib/components/mail/EmailFrame.svelte';
+	import InviteCard from '#lib/components/mail/InviteCard.svelte';
 	import { formatBytes, hasRemoteImages } from '#lib/components/mail/email.ts';
 	import { actOnMessages } from '#lib/api.ts';
 	import { formatAddresses, longDate, senderLabel } from '#lib/format.ts';
@@ -162,6 +163,9 @@
 					<Icon name="hide_image" /> <span class="grow">Remote images blocked to protect your privacy.</span>
 					<button class="btn btn-sm" onclick={() => (allowRemote = true)}>Load remote images</button>
 				</div>
+			{/if}
+			{#if body.invite}
+				<InviteCard ics={body.invite.ics} preview={body.invite.preview} subject={m.subject} />
 			{/if}
 			{#if body.attachments.length}
 				<ul class="row wrap attachments">

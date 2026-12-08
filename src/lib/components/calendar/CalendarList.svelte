@@ -17,6 +17,11 @@
 	let showSubscribe = $state(false);
 	let editing = $state<string | null>(null);
 	let subscribeColor = $state('');
+	let importForm: HTMLFormElement;
+	let fileInput: HTMLInputElement;
+
+	/** Matches IMPORT_MAX_BYTES on the server. */
+	const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
 
 	const nextColor = $derived(colors[calendars.length % colors.length]);
 
@@ -48,6 +53,32 @@
 	}
 
 	const plural = (n: number) => `${n.toLocaleString()} event${n === 1 ? '' : 's'}`;
+
+	function importSummary(r: { calendar: string; added: number; updated: number; removed: number }) {
+		const parts = [
+			r.added && `${plural(r.added)} added`,
+			r.updated && `${plural(r.updated)} updated`,
+			r.removed && `${plural(r.removed)} removed`
+		].filter(Boolean);
+		return `${r.calendar}: ${parts.join(', ') || 'nothing changed'}.`;
+	}
+
+	/** Imports dropped or picked .ics files into the local calendar. */
+	export function importFiles(files: Iterable<File>) {
+		const ics = [...files].filter((f) => /\.ics$/i.test(f.name) || f.type === 'text/calendar');
+		if (!ics.length) {
+			notice = { ok: false, text: 'Only .ics files can be imported.' };
+			return;
+		}
+		if (ics.reduce((n, f) => n + f.size, 0) > IMPORT_MAX_BYTES) {
+			notice = { ok: false, text: 'Files larger than 4 MB can’t be imported.' };
+			return;
+		}
+		const transfer = new DataTransfer();
+		for (const f of ics) transfer.items.add(f);
+		fileInput.files = transfer.files;
+		importForm.requestSubmit();
+	}
 </script>
 
 <section class="panel">
@@ -210,8 +241,31 @@
 				</div>
 			</form>
 		{:else}
-			<button class="btn btn-sm subscribe-btn" onclick={() => (showSubscribe = true)}><Icon name="add_link" /> Subscribe to calendar</button>
+			<button class="btn btn-sm wide" onclick={() => (showSubscribe = true)}><Icon name="add_link" /> Subscribe to calendar</button>
 		{/if}
+
+		<form
+			method="POST"
+			action="?/importIcs"
+			enctype="multipart/form-data"
+			bind:this={importForm}
+			use:enhance={handle('import', (d) => importSummary(d?.imported))}
+		>
+			<input
+				bind:this={fileInput}
+				type="file"
+				name="file"
+				accept=".ics,text/calendar"
+				multiple
+				class="sr-only"
+				tabindex="-1"
+				aria-hidden="true"
+				onchange={() => fileInput.files?.length && importFiles(fileInput.files)}
+			/>
+			<button type="button" class="btn btn-sm wide" disabled={busy === 'import'} onclick={() => fileInput.click()}>
+				{#if busy === 'import'}<span class="spinner"></span> Importing…{:else}<Icon name="upload_file" /> Import .ics file{/if}
+			</button>
+		</form>
 	</div>
 </section>
 
@@ -299,9 +353,12 @@
 		flex-wrap: wrap;
 	}
 	.subscribe {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 		padding: var(--space-4);
 	}
-	.subscribe-btn {
+	.wide {
 		width: 100%;
 	}
 </style>

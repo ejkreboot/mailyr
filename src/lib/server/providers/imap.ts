@@ -3,6 +3,7 @@ import { ImapFlow, type FetchMessageObject } from 'imapflow';
 import nodemailer from 'nodemailer';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { simpleParser } from 'mailparser';
+import { calendarRank, isInlineCalendar, MAX_CALENDAR_BYTES } from './calendar-part.ts';
 import type { Folder } from '#lib/types.ts';
 import type {
 	ImapCredentials,
@@ -292,14 +293,20 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 			return m.source;
 		});
 		const parsed = await simpleParser(source);
+		const invite = parsed.attachments
+			.filter((a) => calendarRank(a.contentType, a.filename) > 0 && a.size <= MAX_CALENDAR_BYTES)
+			.sort((a, b) => calendarRank(b.contentType, b.filename) - calendarRank(a.contentType, a.filename))[0];
 		return {
 			html: typeof parsed.html === 'string' ? parsed.html : null,
 			text: parsed.text ?? null,
-			attachments: parsed.attachments.map((a) => ({
-				filename: a.filename || 'attachment',
-				contentType: a.contentType,
-				size: a.size
-			}))
+			attachments: parsed.attachments
+				.filter((a) => !isInlineCalendar(a.contentType, a.filename))
+				.map((a) => ({
+					filename: a.filename || 'attachment',
+					contentType: a.contentType,
+					size: a.size
+				})),
+			calendar: invite ? invite.content.toString('utf8') : null
 		};
 	}
 

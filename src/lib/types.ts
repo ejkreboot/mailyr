@@ -109,3 +109,20 @@ export interface CalendarEvent {
 	starts_at: string;
 	ends_at: string;
 }
+
+/** A meeting invite in an email, and what adding it to the local calendar would change. */
+export interface InvitePreview {
+	/** Name of the calendar it goes into. */
+	calendar: string;
+	added: number;
+	/** Stored events whose details would change. */
+	updated: number;
+	removed: number;
+	/** The invite only cancels: it carries no events of its own. */
+	cancellation: boolean;
+	/** The next occurrence (else the first); for a cancellation, the stored event it removes. */
+	event: Pick<CalendarEvent, 'title' | 'location' | 'all_day' | 'starts_at' | 'ends_at'> | null;
+	occurrences: number;
+	/** Month of `event` in the calendar, `YYYY-MM`. */
+	month: string | null;
+}

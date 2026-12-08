@@ -1,4 +1,5 @@
-// iCal feed support: SSRF-hardened fetching and expansion of VEVENTs (incl. recurrence) into concrete occurrences.
+// iCal support: SSRF-hardened feed fetching, and expansion of VEVENTs (incl. recurrence) into concrete
+// occurrences for both feed subscriptions and .ics file imports.
 import ICAL from 'ical.js';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -16,6 +17,24 @@ export interface ParsedEvent {
 export interface ParsedFeed {
 	name: string | null;
 	events: ParsedEvent[];
+	/**
+	 * UIDs whose master VEVENT is in the data: `events` holds every occurrence of these within the
+	 * window, so anything stored earlier under the same UID that isn't in `events` is gone.
+	 */
+	series: string[];
+	/**
+	 * Things the data says no longer exist as stored: a whole event/series (`at: null`, from
+	 * STATUS:CANCELLED or METHOD:CANCEL) or one occurrence of a series whose master isn't in the
+	 * data (`at`: its original start, UTC ISO), cancelled or moved. Anything in `events` wins.
+	 */
+	removed: { uid: string; at: string | null }[];
+}
+
+export interface ParseOptions {
+	/** Expansion window for recurring events; with `windowSingles`, also a filter for one-off events. */
+	window: { from: Date; to: Date };
+	/** Drop one-off events outside the window (feeds). Imports keep them. Default true. */
+	windowSingles?: boolean;
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -363,14 +382,14 @@ function recurrenceInstant(comp: ICAL.Component): number | null {
 	return instant(t, tzidOf(comp, 'recurrence-id') ?? tzidOf(comp, 'dtstart'));
 }
 
-export function parseFeed(ics: string, window: { from: Date; to: Date }): ParsedFeed {
+export function parseFeed(ics: string, { window, windowSingles = true }: ParseOptions): ParsedFeed {
 	let root: ICAL.Component;
 	try {
 		root = new ICAL.Component(ICAL.parse(ics.replace(/^﻿/, '')));
 	} catch {
-		throw new Error('That URL did not return an iCal calendar');
+		throw new Error('The calendar data could not be read');
 	}
-	if (root.name !== 'vcalendar') throw new Error('That URL did not return an iCal calendar');
+	if (root.name !== 'vcalendar') throw new Error('The calendar data is not in iCal format');
 
 	ICAL.TimezoneService.reset();
 	for (const vtz of root.getAllSubcomponents('vtimezone')) {
@@ -384,6 +403,9 @@ export function parseFeed(ics: string, window: { from: Date; to: Date }): Parsed
 	const from = window.from.getTime();
 	const to = window.to.getTime();
 	const name = textProp(root, 'x-wr-calname');
+	// A METHOD:CANCEL message (e.g. a cancelled meeting invite) cancels every VEVENT it carries.
+	const cancelAll = (textProp(root, 'method') ?? '').toUpperCase() === 'CANCEL';
+	const cancelled = (c: ICAL.Component) => cancelAll || isCancelled(c);
 
 	// Group by UID: masters/standalones vs overrides.
 	const masters: ICAL.Component[] = [];
@@ -399,11 +421,13 @@ export function parseFeed(ics: string, window: { from: Date; to: Date }): Parsed
 
 	const out: ParsedEvent[] = [];
 	const seen = new Set<string>();
+	const series = new Set<string>();
+	const removed: ParsedFeed['removed'] = [];
 
-	const emit = (src: ICAL.Component, uid: string, allDay: boolean, start: number, end: number) => {
+	const emit = (src: ICAL.Component, uid: string, allDay: boolean, start: number, end: number, windowed = true) => {
 		if (out.length >= MAX_TOTAL) return;
 		// Overlap with [from, to); zero-length events count when they start inside.
-		if (end > start ? !(end > from && start < to) : !(start >= from && start < to)) return;
+		if (windowed && (end > start ? !(end > from && start < to) : !(start >= from && start < to))) return;
 		const startIso = new Date(start).toISOString();
 		let id = `${uid || 'no-uid'}|${startIso}`;
 		for (let n = 2; seen.has(id); n++) id = `${uid || 'no-uid'}|${startIso}#${n}`;
@@ -425,16 +449,20 @@ export function parseFeed(ics: string, window: { from: Date; to: Date }): Parsed
 
 	for (const ve of masters) {
 		if (out.length >= MAX_TOTAL) break;
+		const uid = textProp(ve, 'uid') ?? '';
+		if (cancelled(ve)) {
+			// Overrides may still exist but are meaningless without the master. A cancellation
+			// need not carry DTSTART, so this comes before readBase.
+			for (const o of overrides.get(uid) ?? []) usedOverrides.add(o);
+			if (uid) removed.push({ uid, at: null });
+			continue;
+		}
 		try {
 			const base = readBase(ve);
+			if (uid) series.add(uid);
 			const hasRecur = ve.hasProperty('rrule') || ve.hasProperty('rdate');
 			if (!hasRecur) {
-				if (!isCancelled(ve)) emit(ve, base.uid, base.allDay, base.start, base.end);
-				continue;
-			}
-			if (isCancelled(ve)) {
-				// Cancelled series: overrides may still exist but are meaningless without the master.
-				for (const o of overrides.get(base.uid) ?? []) usedOverrides.add(o);
+				emit(ve, base.uid, base.allDay, base.start, base.end, windowSingles);
 				continue;
 			}
 			// Index overrides for this series by the UTC instant of their RECURRENCE-ID.
@@ -472,7 +500,7 @@ export function parseFeed(ics: string, window: { from: Date; to: Date }): Parsed
 			}
 			// Non-cancelled overrides replace their occurrence (possibly moved), keeping their own properties.
 			for (const [, o] of byInstant) {
-				if (isCancelled(o)) continue;
+				if (cancelled(o)) continue;
 				try {
 					const ob = readBase(o);
 					emit(o, base.uid, ob.allDay, ob.start, ob.end);
@@ -485,13 +513,17 @@ export function parseFeed(ics: string, window: { from: Date; to: Date }): Parsed
 		}
 	}
 
-	// Orphan overrides (no master in the feed) are treated as standalone events.
+	// Orphan overrides (no master in the data) are treated as standalone events. Each one also
+	// retracts the occurrence it replaces, which an earlier import may have stored.
 	for (const [uid, list] of overrides) {
 		for (const o of list) {
-			if (usedOverrides.has(o) || isCancelled(o)) continue;
+			if (usedOverrides.has(o)) continue;
 			try {
+				const r = uid ? recurrenceInstant(o) : null;
+				if (r !== null && Number.isFinite(r)) removed.push({ uid, at: new Date(r).toISOString() });
+				if (cancelled(o)) continue;
 				const ob = readBase(o);
-				emit(o, uid, ob.allDay, ob.start, ob.end);
+				emit(o, uid, ob.allDay, ob.start, ob.end, windowSingles);
 			} catch {
 				// skip
 			}
@@ -499,5 +531,5 @@ export function parseFeed(ics: string, window: { from: Date; to: Date }): Parsed
 	}
 
 	out.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
-	return { name: name ? clip(name, 200) || null : null, events: out };
+	return { name: name ? clip(name, 200) || null : null, events: out, series: [...series], removed };
 }

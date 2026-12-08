@@ -11,7 +11,7 @@ import type {
 	SyncOptions,
 	SyncResult
 } from './types.ts';
-import { base64urlEncode, extractBody, toHeader, type GmailMessage } from './gmail/parse.ts';
+import { base64urlEncode, decodeCalendarPart, extractBody, toHeader, type GmailMessage } from './gmail/parse.ts';
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -231,7 +231,24 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 
 		async getMessage(id) {
 			const m = await api<GmailMessage>(`/messages/${encodeURIComponent(id)}`, { query: new URLSearchParams({ format: 'full' }) });
-			return extractBody(m.payload);
+			const { calendarPart, ...body } = extractBody(m.payload);
+			let calendar: string | null = null;
+			if (calendarPart) {
+				// An unreadable invite shouldn't stop the message from opening.
+				try {
+					const data =
+						calendarPart.data ??
+						(
+							await api<{ data?: string }>(
+								`/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(calendarPart.attachmentId!)}`
+							)
+						).data;
+					if (data) calendar = decodeCalendarPart(data, calendarPart.charset);
+				} catch {
+					calendar = null;
+				}
+			}
+			return { ...body, calendar };
 		},
 
 		async setFlags(ids, flags) {

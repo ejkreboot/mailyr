@@ -1,6 +1,7 @@
 // Pure helpers for the Gmail adapter: header/address parsing, MIME walking, folder mapping.
 import type { Address, Folder } from '#lib/types.ts';
 import type { ProviderAttachment } from '../types.ts';
+import { calendarRank, MAX_CALENDAR_BYTES } from '../calendar-part.ts';
 
 export interface GmailHeader {
 	name: string;
@@ -197,16 +198,38 @@ function charsetOf(part: GmailPart): string {
 	return ct.match(/charset="?([^";\s]+)"?/i)?.[1] ?? 'utf-8';
 }
 
+/**
+ * The message's meeting invite part. Small parts carry their data inline; larger ones (and most
+ * file attachments) only an attachmentId to fetch separately.
+ */
+export interface GmailCalendarPart {
+	data?: string;
+	attachmentId?: string;
+	charset: string;
+}
+
+export function decodeCalendarPart(data: string, charset: string): string {
+	return decodeBytes(base64urlDecode(data), charset);
+}
+
 export function extractBody(payload: GmailPart | undefined): {
 	html: string | null;
 	text: string | null;
 	attachments: ProviderAttachment[];
+	calendarPart: GmailCalendarPart | null;
 } {
 	let html: string | null = null;
 	let text: string | null = null;
 	const attachments: ProviderAttachment[] = [];
+	let calendarPart: GmailCalendarPart | null = null;
+	let calendarPartRank = 0;
 	const walk = (part: GmailPart) => {
 		const mime = (part.mimeType ?? '').toLowerCase();
+		const rank = calendarRank(mime, part.filename);
+		if (rank > calendarPartRank && (part.body?.size ?? 0) <= MAX_CALENDAR_BYTES && (part.body?.data || part.body?.attachmentId)) {
+			calendarPart = { data: part.body.data, attachmentId: part.body.attachmentId, charset: charsetOf(part) };
+			calendarPartRank = rank;
+		}
 		if (part.filename) {
 			attachments.push({
 				filename: part.filename,
@@ -221,5 +244,5 @@ export function extractBody(payload: GmailPart | undefined): {
 		for (const p of part.parts ?? []) walk(p);
 	};
 	if (payload) walk(payload);
-	return { html, text, attachments };
+	return { html, text, attachments, calendarPart };
 }

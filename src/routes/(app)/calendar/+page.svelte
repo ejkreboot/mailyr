@@ -32,6 +32,9 @@
 	let dialogTarget = $state<EventDialogTarget | null>(null);
 	let dayList = $state<string | null>(null);
 	let dayDialog: HTMLDialogElement;
+	let calendarList: ReturnType<typeof CalendarList>;
+	/** Nesting depth of dragenter/dragleave while files are dragged over the window. */
+	let dragDepth = $state(0);
 
 	const grid = $derived(monthGrid(data.year, data.month));
 	const weekdays = weekdayNames();
@@ -116,11 +119,39 @@
 		dialogTarget = { kind: 'new', date };
 	}
 
+	const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
+
+	function onDragEnter(e: DragEvent) {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		dragDepth++;
+	}
+
+	function onDragOver(e: DragEvent) {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		e.dataTransfer!.dropEffect = 'copy';
+	}
+
+	function onDrop(e: DragEvent) {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		dragDepth = 0;
+		if (e.dataTransfer?.files.length) calendarList.importFiles(e.dataTransfer.files);
+	}
+
 	const todayHref = $derived.by(() => {
 		const d = new Date();
 		return `?m=${monthKey(d.getFullYear(), d.getMonth() + 1)}`;
 	});
 </script>
+
+<svelte:window
+	ondragenter={onDragEnter}
+	ondragover={onDragOver}
+	ondragleave={(e) => hasFiles(e) && (dragDepth = Math.max(0, dragDepth - 1))}
+	ondrop={onDrop}
+/>
 
 <svelte:head><title>{monthTitle(data.year, data.month)} · Calendar · Mailyr</title></svelte:head>
 
@@ -185,12 +216,21 @@
 		</section>
 
 		<aside>
-			<CalendarList calendars={data.calendars} colors={data.colors} bind:hidden {syncing} />
+			<CalendarList bind:this={calendarList} calendars={data.calendars} colors={data.colors} bind:hidden {syncing} />
 		</aside>
 	</div>
 </div>
 
 <EventDialog bind:target={dialogTarget} calendars={data.calendars} />
+
+{#if dragDepth > 0}
+	<div class="drop-zone" aria-hidden="true">
+		<div class="drop-target">
+			<Icon name="upload_file" />
+			<span class="eyebrow">Drop .ics to import</span>
+		</div>
+	</div>
+{/if}
 
 <dialog bind:this={dayDialog} class="panel day-dialog" onclose={() => (dayList = null)} aria-label={dayListTitle}>
 	{#if dayList}
@@ -375,6 +415,34 @@
 	}
 	.day-list .btn {
 		margin-top: var(--space-2);
+	}
+
+	.drop-zone {
+		position: fixed;
+		inset: 0;
+		z-index: 100;
+		display: grid;
+		place-items: center;
+		padding: var(--space-5);
+		background: rgb(0 0 0 / 0.55);
+		pointer-events: none;
+	}
+	.drop-target {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-3);
+		width: 100%;
+		height: 100%;
+		border: 2px dashed var(--accent);
+		border-radius: var(--radius-lg);
+		box-shadow: inset 0 0 60px var(--accent-soft);
+		color: var(--accent);
+		font-size: 2.5rem;
+	}
+	.drop-target .eyebrow {
+		color: var(--accent);
 	}
 
 	@media (max-width: 1100px) {

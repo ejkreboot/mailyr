@@ -42,6 +42,8 @@ export interface ProviderMessageBody {
 	html: string | null;
 	text: string | null;
 	attachments: ProviderAttachment[];
+	/** iCal text of the message's meeting invite, if it has one (see calendar-part.ts). */
+	calendar: string | null;
 }
 
 export interface SyncOptions {

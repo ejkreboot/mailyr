@@ -5,6 +5,8 @@ import {
 	createEvent,
 	deleteEvent,
 	getCalendar,
+	IMPORT_MAX_BYTES,
+	importIcs,
 	listCalendars,
 	listEvents,
 	parseEventForm,
@@ -74,6 +76,16 @@ export const actions: Actions = {
 				color: String(form.get('color') ?? '') || undefined
 			});
 			return { subscribed: { name: calendar.name, count } };
+		});
+	},
+	importIcs: async ({ request, locals }) => {
+		const form = await request.formData();
+		const files = form.getAll('file').filter((f): f is File => f instanceof File && f.size > 0);
+		if (!files.length) return fail(400, { message: 'Choose an .ics file to import.' });
+		if (files.reduce((n, f) => n + f.size, 0) > IMPORT_MAX_BYTES) return fail(413, { message: 'Files larger than 4 MB can’t be imported.' });
+		return attempt(async () => {
+			const texts = await Promise.all(files.map(async (f) => ({ name: f.name || 'File', text: await f.text() })));
+			return { imported: await importIcs(locals.supabase, texts) };
 		});
 	},
 	refreshCalendar: async ({ request, locals }) => {
