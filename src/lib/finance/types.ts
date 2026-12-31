@@ -8,7 +8,10 @@ export type HistoryStatus = 'pending' | 'initial' | 'complete';
 export interface FinanceItem {
 	id: string;
 	institution_id: string | null;
+	/** The user's name for it if they gave one, else the institution's. */
 	institution_name: string;
+	/** The institution's own name. */
+	original_name: string;
 	status: ItemStatus;
 	error: string | null;
 	history_status: HistoryStatus;
@@ -37,7 +40,10 @@ export interface AccountChoice {
 export interface FinanceAccount {
 	id: string;
 	item_id: string;
+	/** The user's name for it if they gave one, else the institution's. */
 	name: string;
+	/** The name the institution reports. */
+	original_name: string;
 	official_name: string | null;
 	mask: string | null;
 	/** Plaid account type: depository, credit, loan, investment, other. */
@@ -87,6 +93,14 @@ export interface Ledger {
 	recurringStates: Record<string, { state: RecurringState; decided_at: string }>;
 	/** Sample data (development only). */
 	demo: boolean;
+}
+
+/** Longest name a user can give an institution or account. */
+export const NAME_MAX = 80;
+
+/** A name as typed by the user: trimmed and capped; null (use the institution's) when blank. */
+export function cleanName(value: unknown): string | null {
+	return typeof value === 'string' ? value.trim().slice(0, NAME_MAX).trim() || null : null;
 }
 
 /** Account groups on the balances view. */

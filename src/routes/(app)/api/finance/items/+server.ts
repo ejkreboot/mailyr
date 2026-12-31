@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
-import { accountChoices, connectItem, disconnectItem, getItemRow, markRepaired } from '#lib/server/finance/items.ts';
+import { cleanName } from '#lib/finance/types.ts';
+import { accountChoices, connectItem, disconnectItem, getItemRow, markRepaired, renameItem } from '#lib/server/finance/items.ts';
 import { PlaidError } from '#lib/server/finance/plaid.ts';
 import { selectAccounts, syncItem } from '#lib/server/finance/sync.ts';
 import type { RequestHandler } from './$types';
@@ -38,6 +39,15 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (e instanceof PlaidError) error(502, e.display ?? e.message);
 		throw e;
 	}
+};
+
+/** PATCH { id, name } — rename an institution; a blank or null name goes back to its own. */
+export const PATCH: RequestHandler = async ({ request, locals }) => {
+	const data = await body(request);
+	const id = text(data.id);
+	if (!id) error(400, 'Provide id');
+	await renameItem(locals.supabase, id, cleanName(data.name));
+	return json({ ok: true });
 };
 
 /** DELETE { id } — disconnect an institution and remove its accounts and transactions. */

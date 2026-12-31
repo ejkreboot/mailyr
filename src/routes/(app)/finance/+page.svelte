@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/components/Icon.svelte';
+	import EditableName from '#lib/components/finance/EditableName.svelte';
 	import LineChart from '#lib/components/finance/LineChart.svelte';
 	import Sparkline from '#lib/components/finance/Sparkline.svelte';
 	import { chooseAccounts } from '#lib/components/finance/account-picker.svelte.ts';
@@ -57,6 +58,8 @@
 	}
 
 	const setHidden = (id: string, value: boolean) => run(id, () => financeCall('accounts', { id, hidden: value }));
+	const renameAccount = (id: string, name: string | null) => run(id, () => financeCall('accounts', { id, name }));
+	const renameItem = (id: string, name: string | null) => run(id, () => financeCall('items', { id, name }, 'PATCH'));
 
 	function disconnect(id: string, name: string) {
 		if (!confirm(`Disconnect ${name}? Its accounts and transactions are removed from Mailyr. Nothing changes at ${name}.`)) return;
@@ -117,7 +120,7 @@
 						{@const used = g.id === 'credit' && a.credit_limit ? Math.max(0, Math.min(1, (a.current_balance ?? 0) / a.credit_limit)) : null}
 						<li class="list-item acct">
 							<div class="grow stack who">
-								<span class="truncate">{a.name}</span>
+								<EditableName name={a.name} original={a.original_name} onsave={(name) => renameAccount(a.id, name)} />
 								<span class="muted mono sub truncate">{a.institution}{a.mask ? ` ··${a.mask}` : ''}</span>
 								{#if used !== null}
 									<span class="usage">
@@ -147,7 +150,7 @@
 					{#each hidden as a (a.id)}
 						<li class="list-item acct">
 							<div class="grow stack who">
-								<span class="truncate muted">{a.name}</span>
+								<EditableName name={a.name} original={a.original_name} onsave={(name) => renameAccount(a.id, name)} muted />
 								<span class="faint mono sub truncate">{a.institution}{a.mask ? ` ··${a.mask}` : ''}</span>
 							</div>
 							<span class="mono bal muted">{a.current_balance == null ? '—' : money(a.current_balance, a.currency)}</span>
@@ -159,6 +162,44 @@
 				</ul>
 			</section>
 		{/if}
+
+		<section class="panel">
+			<div class="panel-header">
+				<h2 class="eyebrow">Institutions</h2>
+				<span class="count">{finance.items.length}</span>
+			</div>
+			<ul class="list">
+				{#each finance.items as item (item.id)}
+					{@const own = data.accounts.filter((a) => a.item_id === item.id)}
+					{@const n = own.length}
+					{@const twin = finance.items.some((i) => i.id !== item.id && i.institution_name === item.institution_name)}
+					<li class="list-item">
+						<div class="grow stack who">
+							{#if finance.demo}
+								<span class="truncate">{item.institution_name}</span>
+							{:else}
+								<EditableName name={item.institution_name} original={item.original_name} onsave={(name) => renameItem(item.id, name)} />
+							{/if}
+							<span class="mono sub truncate" class:faint={item.status === 'ok'} class:bad={item.status !== 'ok'}>
+								{#if item.status === 'login_required'}Sign-in needed
+								{:else if item.status === 'error'}Update failed
+								{:else if item.needs_accounts}No accounts added
+								{:else if twin && n}{own.map((a) => (a.mask ? `··${a.mask}` : a.name)).join(' ')}
+								{:else}{plural(n, 'account')} · {item.last_synced_at ? longDate(item.last_synced_at) : 'not updated yet'}{/if}
+							</span>
+						</div>
+						{#if !finance.demo}
+							<button class="icon-btn" title="Choose accounts" aria-label="Choose accounts from {item.institution_name}" onclick={() => chooseAccounts(item.id, item.institution_name, item.needs_accounts)}>
+								<Icon name="checklist" />
+							</button>
+							<button class="icon-btn" title="Disconnect" aria-label="Disconnect {item.institution_name}" disabled={busy === item.id} onclick={() => disconnect(item.id, item.institution_name)}>
+								{#if busy === item.id}<span class="spinner"></span>{:else}<Icon name="link_off" />{/if}
+							</button>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
 	</div>
 
 	<aside class="stack">
@@ -181,40 +222,6 @@
 			{:else}
 				<p class="none muted">No recurring charges expected.</p>
 			{/if}
-		</section>
-
-		<section class="panel">
-			<div class="panel-header">
-				<h2 class="eyebrow">Institutions</h2>
-				<span class="count">{finance.items.length}</span>
-			</div>
-			<ul class="list">
-				{#each finance.items as item (item.id)}
-					{@const own = data.accounts.filter((a) => a.item_id === item.id)}
-					{@const n = own.length}
-					{@const twin = finance.items.some((i) => i.id !== item.id && i.institution_name === item.institution_name)}
-					<li class="list-item">
-						<div class="grow stack who">
-							<span class="truncate">{item.institution_name}</span>
-							<span class="mono sub truncate" class:faint={item.status === 'ok'} class:bad={item.status !== 'ok'}>
-								{#if item.status === 'login_required'}Sign-in needed
-								{:else if item.status === 'error'}Update failed
-								{:else if item.needs_accounts}No accounts added
-								{:else if twin && n}{own.map((a) => (a.mask ? `··${a.mask}` : a.name)).join(' ')}
-								{:else}{plural(n, 'account')} · {item.last_synced_at ? longDate(item.last_synced_at) : 'not updated yet'}{/if}
-							</span>
-						</div>
-						{#if !finance.demo}
-							<button class="icon-btn" title="Choose accounts" aria-label="Choose accounts from {item.institution_name}" onclick={() => chooseAccounts(item.id, item.institution_name, item.needs_accounts)}>
-								<Icon name="checklist" />
-							</button>
-							<button class="icon-btn" title="Disconnect" aria-label="Disconnect {item.institution_name}" disabled={busy === item.id} onclick={() => disconnect(item.id, item.institution_name)}>
-								{#if busy === item.id}<span class="spinner"></span>{:else}<Icon name="link_off" />{/if}
-							</button>
-						{/if}
-					</li>
-				{/each}
-			</ul>
 		</section>
 	</aside>
 </div>

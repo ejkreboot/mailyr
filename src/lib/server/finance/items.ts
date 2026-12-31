@@ -8,10 +8,13 @@ import { check } from '../db-error.ts';
 import { adminClient } from '../supabase.ts';
 import { createLinkToken, exchangePublicToken, getAccounts, getInstitutionName, getItem, PlaidError, removeItem } from './plaid.ts';
 
-const ITEM_COLUMNS = 'id, institution_id, institution_name, status, error, history_status, selected_accounts, last_synced_at, created_at';
+const ITEM_COLUMNS = 'id, institution_id, institution_name, nickname, status, error, history_status, selected_accounts, last_synced_at, created_at';
 
 /** A stored item, sync cursor included. Server only. */
-export interface ItemRow extends Omit<FinanceItem, 'needs_accounts'> {
+export interface ItemRow extends Omit<FinanceItem, 'needs_accounts' | 'original_name'> {
+	/** The institution's own name (the user's name for it is `nickname`). */
+	institution_name: string;
+	nickname: string | null;
 	user_id: string;
 	plaid_item_id: string;
 	sync_cursor: string | null;
@@ -22,7 +25,10 @@ export interface ItemRow extends Omit<FinanceItem, 'needs_accounts'> {
 export async function listItems(sb: SupabaseClient): Promise<FinanceItem[]> {
 	const { data, error: err } = await sb.from('finance_items').select(ITEM_COLUMNS).order('created_at');
 	check(err, 'Loading connected institutions');
-	return (data ?? []).map(({ selected_accounts, ...item }) => ({ ...item, needs_accounts: selected_accounts?.length === 0 }) as FinanceItem);
+	return (data ?? []).map(
+		({ selected_accounts, nickname, ...item }) =>
+			({ ...item, institution_name: nickname || item.institution_name, original_name: item.institution_name, needs_accounts: selected_accounts?.length === 0 }) as FinanceItem
+	);
 }
 
 export async function listItemRows(sb: SupabaseClient): Promise<ItemRow[]> {
@@ -123,6 +129,12 @@ export async function connectItem(sb: SupabaseClient, publicToken: string, insti
 		await removeItem(access_token).catch(() => {});
 		throw e;
 	}
+}
+
+/** Gives an institution the user's own name; null goes back to the institution's. */
+export async function renameItem(sb: SupabaseClient, itemId: string, name: string | null) {
+	const { error: err } = await sb.from('finance_items').update({ nickname: name }).eq('id', itemId);
+	check(err, 'Renaming institution');
 }
 
 /** After Link's update mode succeeds, the connection works again. */

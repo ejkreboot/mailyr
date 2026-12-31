@@ -15,7 +15,7 @@ import { listItems } from './items.ts';
 
 const DEMO_COOKIE = 'mailyr_finance_demo';
 const PAGE = 1000;
-const ACCOUNT_COLUMNS = 'id, item_id, name, official_name, mask, type, subtype, current_balance, available_balance, credit_limit, currency, hidden';
+const ACCOUNT_COLUMNS = 'id, item_id, name, nickname, official_name, mask, type, subtype, current_balance, available_balance, credit_limit, currency, hidden';
 const TXN_COLUMNS = 'id, account_id, date, name, merchant, merchant_key, amount, currency, pending, pfc_primary, pfc_detailed, website, channel';
 
 type Context = { locals: App.Locals; cookies: Cookies };
@@ -24,7 +24,9 @@ type Context = { locals: App.Locals; cookies: Cookies };
 const demoStore = {
 	rules: {} as Ledger['categoryRules'],
 	states: {} as Ledger['recurringStates'],
-	hidden: new Set<string>()
+	hidden: new Set<string>(),
+	/** Account id → the name the user gave it. */
+	names: {} as Record<string, string>
 };
 
 /** Sample data is a development aid: `/finance?demo=1` turns it on, `?demo=0` off. */
@@ -63,7 +65,7 @@ async function allTransactions(sb: SupabaseClient, accountIds: string[]): Promis
 export async function loadLedger({ locals, cookies }: Context): Promise<Ledger> {
 	if (isDemo(cookies)) {
 		const demo = demoLedger(localToday());
-		const accounts = demo.accounts.map((a) => ({ ...a, hidden: demoStore.hidden.has(a.id) }));
+		const accounts = demo.accounts.map((a) => ({ ...a, name: demoStore.names[a.id] ?? a.name, hidden: demoStore.hidden.has(a.id) }));
 		const visible = new Set(accounts.filter((a) => !a.hidden).map((a) => a.id));
 		return {
 			items: demo.items,
@@ -95,7 +97,8 @@ async function storedLedger(sb: SupabaseClient): Promise<Ledger> {
 	check(accountsRes.error, 'Loading accounts');
 	check(rulesRes.error, 'Loading category rules');
 	check(statesRes.error, 'Loading recurring charges');
-	const accounts = (accountsRes.data ?? []) as FinanceAccount[];
+	// The user's own name for an account, where they gave one, is the name everywhere.
+	const accounts = (accountsRes.data ?? []).map(({ nickname, ...a }) => ({ ...a, name: nickname || a.name, original_name: a.name }) as FinanceAccount);
 	const transactions = await allTransactions(sb, accounts.filter((a) => !a.hidden).map((a) => a.id));
 
 	return {
@@ -148,6 +151,17 @@ export async function setAccountHidden({ locals, cookies }: Context, accountId: 
 	}
 	const { error } = await locals.supabase.from('finance_accounts').update({ hidden }).eq('id', accountId);
 	check(error, 'Updating account');
+}
+
+/** Gives an account the user's own name; null goes back to the institution's. */
+export async function renameAccount({ locals, cookies }: Context, accountId: string, name: string | null) {
+	if (isDemo(cookies)) {
+		if (name) demoStore.names[accountId] = name;
+		else delete demoStore.names[accountId];
+		return;
+	}
+	const { error } = await locals.supabase.from('finance_accounts').update({ nickname: name }).eq('id', accountId);
+	check(error, 'Renaming account');
 }
 
 // ── Mail ────────────────────────────────────────────────────────────
