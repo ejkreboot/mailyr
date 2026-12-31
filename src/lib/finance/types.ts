@@ -29,6 +29,8 @@ export interface AccountChoice {
 	balance: number | null;
 	currency: string;
 	selected: boolean;
+	/** Already in Mailyr through another login at the same institution (a joint account, say). */
+	duplicate: boolean;
 }
 
 /** Row in public.finance_accounts. For credit and loan accounts, current_balance is the amount owed. */

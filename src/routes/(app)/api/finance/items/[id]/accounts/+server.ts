@@ -11,7 +11,7 @@ const MAX_ACCOUNTS = 200;
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const item = await getItemRow(locals.supabase, params.id);
 	try {
-		return json({ institution: item.institution_name, accounts: await accountChoices(item) });
+		return json({ institution: item.institution_name, accounts: await accountChoices(locals.supabase, item) });
 	} catch (e) {
 		if (e instanceof PlaidError) error(502, e.display ?? e.message);
 		throw e;

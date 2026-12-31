@@ -190,7 +190,9 @@
 			</div>
 			<ul class="list">
 				{#each finance.items as item (item.id)}
-					{@const n = data.accounts.filter((a) => a.item_id === item.id).length}
+					{@const own = data.accounts.filter((a) => a.item_id === item.id)}
+					{@const n = own.length}
+					{@const twin = finance.items.some((i) => i.id !== item.id && i.institution_name === item.institution_name)}
 					<li class="list-item">
 						<div class="grow stack who">
 							<span class="truncate">{item.institution_name}</span>
@@ -198,6 +200,7 @@
 								{#if item.status === 'login_required'}Sign-in needed
 								{:else if item.status === 'error'}Update failed
 								{:else if item.needs_accounts}No accounts added
+								{:else if twin && n}{own.map((a) => (a.mask ? `··${a.mask}` : a.name)).join(' ')}
 								{:else}{plural(n, 'account')} · {item.last_synced_at ? longDate(item.last_synced_at) : 'not updated yet'}{/if}
 							</span>
 						</div>

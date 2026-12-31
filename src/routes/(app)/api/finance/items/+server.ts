@@ -14,8 +14,9 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice
 
 /**
  * POST { publicToken, institution: { id, name } } — finish connecting a new institution.
- *   With one account it is added and synced. With several, nothing is added yet: the
- *   response is { choose: itemId } and the user picks (PUT …/items/[id]/accounts).
+ *   With one account it is added and synced. With several (or one that another login at
+ *   the same institution already brought in), nothing is added yet: the response is
+ *   { choose: itemId } and the user picks (PUT …/items/[id]/accounts).
  * POST { itemId } — a connection was repaired in Link's update mode; it is synced.
  */
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -25,8 +26,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (typeof data.publicToken === 'string') {
 			const institution = (data.institution ?? {}) as Record<string, unknown>;
 			item = await connectItem(locals.supabase, data.publicToken, { id: text(institution.id), name: text(institution.name) });
-			const accounts = await accountChoices(item);
-			if (accounts.length !== 1) return json({ choose: item.id });
+			const accounts = await accountChoices(locals.supabase, item);
+			if (accounts.length !== 1 || accounts[0].duplicate) return json({ choose: item.id });
 			return json({ result: await selectAccounts(locals.supabase, item.id, [accounts[0].id]) });
 		} else if (typeof data.itemId === 'string') {
 			await markRepaired(locals.supabase, data.itemId);

@@ -60,9 +60,24 @@ export async function linkToken(sb: SupabaseClient, userId: string, itemId?: str
 	return createLinkToken({ userId, accessToken, redirectUri: PLAID_REDIRECT_URI });
 }
 
-/** The institution's accounts as Plaid reports them now, with which ones the user has chosen. */
-export async function accountChoices(item: ItemRow): Promise<AccountChoice[]> {
+/** Identifies the same real-world account across logins: Plaid's account ids differ per login. */
+const fingerprint = (a: { mask: string | null; name: string; type: string }) => `${a.type}:${a.mask ?? a.name.toLowerCase()}`;
+
+/**
+ * The institution's accounts as Plaid reports them now, with which ones the user has chosen
+ * and which are already in Mailyr through another login at the same institution.
+ */
+export async function accountChoices(sb: SupabaseClient, item: ItemRow): Promise<AccountChoice[]> {
 	const chosen = item.selected_accounts;
+	const held = new Set<string>();
+	if (item.institution_id) {
+		const others = (await listItemRows(sb)).filter((i) => i.id !== item.id && i.institution_id === item.institution_id).map((i) => i.id);
+		if (others.length) {
+			const { data, error: err } = await sb.from('finance_accounts').select('mask, name, type').in('item_id', others);
+			check(err, 'Loading accounts');
+			for (const a of data ?? []) held.add(fingerprint(a));
+		}
+	}
 	return (await getAccounts(await loadToken(item))).map((a) => ({
 		id: a.account_id,
 		name: a.name,
@@ -71,14 +86,16 @@ export async function accountChoices(item: ItemRow): Promise<AccountChoice[]> {
 		subtype: a.subtype,
 		balance: a.balances.current,
 		currency: a.balances.iso_currency_code ?? a.balances.unofficial_currency_code ?? 'USD',
-		selected: chosen === null || chosen.includes(a.account_id)
+		selected: chosen === null || chosen.includes(a.account_id),
+		duplicate: held.has(fingerprint(a))
 	}));
 }
 
 /**
  * Finishes Link for a new connection: exchanges the public token and stores the item, with
- * no accounts chosen yet. Connecting an institution that is already connected replaces the
- * older connection, so its accounts and transactions aren't counted twice.
+ * no accounts chosen yet. One institution can be connected several times (two people's
+ * logins at the same bank); each login is its own connection, and the account chooser
+ * points out accounts that an earlier login already brought in.
  */
 export async function connectItem(sb: SupabaseClient, publicToken: string, institution: { id: string | null; name: string | null }): Promise<ItemRow> {
 	const { access_token, item_id } = await exchangePublicToken(publicToken);
@@ -92,7 +109,6 @@ export async function connectItem(sb: SupabaseClient, publicToken: string, insti
 	}
 
 	try {
-		const existing = institutionId ? (await listItemRows(sb)).filter((i) => i.institution_id === institutionId) : [];
 		const { data, error: err } = await sb
 			.from('finance_items')
 			.insert({ plaid_item_id: item_id, institution_id: institutionId, institution_name: name || 'Bank', selected_accounts: [] })
@@ -101,7 +117,6 @@ export async function connectItem(sb: SupabaseClient, publicToken: string, insti
 		check(err, 'Saving institution');
 		const item = data as ItemRow;
 		await storeToken(item.id, access_token);
-		for (const old of existing) await disconnectItem(sb, old.id).catch(() => {});
 		return item;
 	} catch (e) {
 		// Don't leave a live (billed) connection behind that Mailyr has no record of.

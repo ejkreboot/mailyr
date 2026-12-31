@@ -37,9 +37,10 @@
 			const res = await fetch(`/api/finance/items/${itemId}/accounts`);
 			const body = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(body?.message ?? `Request failed (${res.status})`);
-			// A fresh connection has nothing added yet: offer everything, to be unticked.
+			// A fresh connection has nothing added yet: offer everything, to be unticked. Accounts
+			// another login at this institution already brought in start unticked, so they aren't counted twice.
 			accounts = (body.accounts as AccountChoice[]).map((a) => (fresh ? { ...a, selected: false } : a));
-			selected = fresh ? accounts.map((a) => a.id) : accounts.filter((a) => a.selected).map((a) => a.id);
+			selected = accounts.filter((a) => (fresh ? !a.duplicate : a.selected)).map((a) => a.id);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not load the accounts.';
 		} finally {
@@ -105,7 +106,10 @@
 						<label class="list-item choice">
 							<input type="checkbox" class="checkbox" bind:group={selected} value={a.id} disabled={saving} />
 							<span class="grow stack who">
-								<span class="truncate">{a.name}</span>
+								<span class="row name">
+									<span class="truncate">{a.name}</span>
+									{#if a.duplicate}<span class="badge badge-warn">Already added</span>{/if}
+								</span>
 								<span class="muted mono sub truncate">{kind(a)}{a.mask ? ` ··${a.mask}` : ''}</span>
 							</span>
 							<span class="mono">{a.balance == null ? '—' : money(a.balance, a.currency)}</span>
@@ -156,6 +160,14 @@
 	}
 	.sub {
 		font-size: var(--text-xs);
+	}
+	.name {
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.name .badge {
+		flex: none;
+		height: 18px;
 	}
 	.note {
 		margin: var(--space-3) var(--space-5) 0;
