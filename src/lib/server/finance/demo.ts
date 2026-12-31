@@ -338,6 +338,7 @@ export function demoLedger(today: string): { items: FinanceItem[]; accounts: Fin
 		status: 'ok',
 		error: null,
 		history_status: 'complete',
+		needs_accounts: false,
 		last_synced_at: `${today}T12:00:00Z`,
 		created_at: `${start}T12:00:00Z`
 	});

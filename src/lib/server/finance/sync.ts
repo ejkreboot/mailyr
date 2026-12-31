@@ -2,8 +2,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { merchantOf } from '#lib/finance/merchant.ts';
 import type { HistoryStatus } from '#lib/finance/types.ts';
+import { error } from '@sveltejs/kit';
 import { check } from '../db-error.ts';
-import { listItemRows, loadToken, type ItemRow } from './items.ts';
+import { getItemRow, listItemRows, loadToken, type ItemRow } from './items.ts';
 import { getAccounts, PlaidError, syncTransactions, type PlaidAccount, type PlaidTransaction, type TransactionsSyncPage } from './plaid.ts';
 
 const CHUNK = 500;
@@ -104,7 +105,9 @@ async function runSync(sb: SupabaseClient, item: ItemRow): Promise<FinanceSyncSu
 		const { added, removed, cursor, last } = await pull(accessToken, item.sync_cursor);
 
 		// Accounts (and balances) come with every sync response; ask outright if this one had none.
-		const accounts = last.accounts?.length ? last.accounts : await getAccounts(accessToken);
+		// Only the accounts the user chose are kept, and with them only their transactions.
+		const chosen = item.selected_accounts;
+		const accounts = (last.accounts?.length ? last.accounts : await getAccounts(accessToken)).filter((a) => !chosen || chosen.includes(a.account_id));
 		const { data: rows, error: accountsErr } = await sb
 			.from('finance_accounts')
 			.upsert(accounts.map((a) => accountRow(item, a)), { onConflict: 'item_id,plaid_account_id' })
@@ -158,8 +161,42 @@ export function syncItem(sb: SupabaseClient, item: ItemRow): Promise<FinanceSync
 	return run;
 }
 
-/** Syncs every connected institution (or one). */
+/** Syncs every connected institution (or one). Institutions with no accounts chosen have nothing to sync. */
 export async function syncAllItems(sb: SupabaseClient, itemId?: string): Promise<FinanceSyncSummary[]> {
-	const items = (await listItemRows(sb)).filter((i) => !itemId || i.id === itemId);
+	const items = (await listItemRows(sb)).filter((i) => (!itemId || i.id === itemId) && i.selected_accounts?.length !== 0);
 	return Promise.all(items.map((i) => syncItem(sb, i)));
+}
+
+/**
+ * Sets which of an institution's accounts Mailyr holds, then syncs. Accounts no longer
+ * chosen are removed with their transactions; a newly chosen account gets its history
+ * by pulling the institution's transactions again from the start.
+ */
+export async function selectAccounts(sb: SupabaseClient, itemId: string, plaidAccountIds: string[]): Promise<FinanceSyncSummary | null> {
+	const item = await getItemRow(sb, itemId);
+	// A sync in flight would write accounts by the old choice; let it finish first.
+	await inFlight.get(item.id)?.catch(() => {});
+
+	const offered = new Set((await getAccounts(await loadToken(item))).map((a) => a.account_id));
+	const chosen = [...new Set(plaidAccountIds)];
+	if (chosen.some((id) => !offered.has(id))) error(400, 'Unknown account');
+
+	const { data: stored, error: storedErr } = await sb.from('finance_accounts').select('id, plaid_account_id').eq('item_id', item.id);
+	check(storedErr, 'Loading accounts');
+	const dropped = (stored ?? []).filter((a) => !chosen.includes(a.plaid_account_id)).map((a) => a.id as string);
+	if (dropped.length) {
+		const { error: err } = await sb.from('finance_accounts').delete().in('id', dropped);
+		check(err, 'Removing accounts');
+	}
+
+	const have = new Set((stored ?? []).map((a) => a.plaid_account_id as string));
+	const added = chosen.some((id) => !have.has(id));
+	const { data: updated, error: err } = await sb
+		.from('finance_items')
+		.update({ selected_accounts: chosen, ...(added ? { sync_cursor: null, history_status: 'pending' } : {}) })
+		.eq('id', item.id)
+		.select('*')
+		.single();
+	check(err, 'Saving chosen accounts');
+	return chosen.length ? syncItem(sb, updated as ItemRow) : null;
 }

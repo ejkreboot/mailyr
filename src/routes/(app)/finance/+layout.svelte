@@ -3,8 +3,10 @@
 	import { invalidate } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import AccountPicker from '#lib/components/finance/AccountPicker.svelte';
+	import { chooseAccounts } from '#lib/components/finance/account-picker.svelte.ts';
 	import { openPlaidLink } from '#lib/components/finance/plaid-link.ts';
-	import { longDate } from '#lib/format.ts';
+	import { longDate, plural } from '#lib/format.ts';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -26,7 +28,9 @@
 		page.url.pathname.startsWith('/finance/spending') ? 'Spending' : page.url.pathname.startsWith('/finance/recurring') ? 'Subscriptions' : 'Balances'
 	);
 	const broken = $derived(finance.items.filter((i) => i.status !== 'ok'));
-	const importing = $derived(!finance.demo && finance.items.some((i) => i.status === 'ok' && i.history_status !== 'complete'));
+	/** Connected, with the choice of accounts still to make. */
+	const unchosen = $derived(finance.items.filter((i) => i.needs_accounts));
+	const importing = $derived(!finance.demo && finance.items.some((i) => i.status === 'ok' && !i.needs_accounts && i.history_status !== 'complete'));
 	const updated = $derived(
 		finance.items
 			.map((i) => i.last_synced_at)
@@ -57,6 +61,12 @@
 		try {
 			const outcome = await openPlaidLink({ itemId });
 			if (outcome.status === 'closed') return;
+			if (outcome.choose) {
+				// Several accounts: nothing is added until the user picks.
+				await invalidate('app:finance');
+				chooseAccounts(outcome.choose, outcome.institution ?? 'Your institution', true);
+				return;
+			}
 			notice = { kind: 'ok', text: `${outcome.status === 'connected' ? 'Connected' : 'Reconnected'} ${outcome.institution ?? 'your institution'}.` };
 			followUps = 0;
 			await sync();
@@ -68,8 +78,19 @@
 		}
 	}
 
+	/** The account chooser saved (and synced) a choice. */
+	function chosen(outcome: { institution: string; added: number; total: number }) {
+		notice = {
+			kind: 'ok',
+			text: outcome.added ? `Added ${plural(outcome.added, 'account')} from ${outcome.institution}.` : `${outcome.institution}: ${plural(outcome.total, 'account')} in Mailyr.`
+		};
+		// A newly added account's older history keeps arriving for a few minutes.
+		followUps = 0;
+		if (outcome.added) followUp = setTimeout(sync, FOLLOW_UP_MS);
+	}
+
 	onMount(() => {
-		const stale = finance.items.some((i) => i.status === 'ok' && (!i.last_synced_at || Date.now() - Date.parse(i.last_synced_at) > STALE_MS || i.history_status !== 'complete'));
+		const stale = finance.items.some((i) => i.status === 'ok' && !i.needs_accounts && (!i.last_synced_at || Date.now() - Date.parse(i.last_synced_at) > STALE_MS || i.history_status !== 'complete'));
 		if (stale) sync();
 		return () => clearTimeout(followUp);
 	});
@@ -128,6 +149,13 @@
 			{/if}
 		</div>
 	{/each}
+	{#each unchosen as item (item.id)}
+		<div class="alert">
+			<Icon name="checklist" />
+			<span class="grow">{item.institution_name} is connected. No accounts have been added yet.</span>
+			<button class="btn btn-sm" onclick={() => chooseAccounts(item.id, item.institution_name, true)}>Choose accounts</button>
+		</div>
+	{/each}
 	{#if importing}
 		<div class="alert" role="status">
 			<span class="hal pulse"></span>
@@ -149,6 +177,8 @@
 		</section>
 	{/if}
 </div>
+
+<AccountPicker ondone={chosen} />
 
 <style>
 	.actions {

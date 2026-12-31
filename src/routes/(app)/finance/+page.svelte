@@ -2,6 +2,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import LineChart from '#lib/components/finance/LineChart.svelte';
 	import Sparkline from '#lib/components/finance/Sparkline.svelte';
+	import { chooseAccounts } from '#lib/components/finance/account-picker.svelte.ts';
 	import { financeCall } from '#lib/components/finance/api.ts';
 	import { dayLabel, daysBetween } from '#lib/finance/dates.ts';
 	import { money, moneyCompact, moneyRound } from '#lib/finance/money.ts';
@@ -196,10 +197,14 @@
 							<span class="mono sub truncate" class:faint={item.status === 'ok'} class:bad={item.status !== 'ok'}>
 								{#if item.status === 'login_required'}Sign-in needed
 								{:else if item.status === 'error'}Update failed
+								{:else if item.needs_accounts}No accounts added
 								{:else}{plural(n, 'account')} · {item.last_synced_at ? longDate(item.last_synced_at) : 'not updated yet'}{/if}
 							</span>
 						</div>
 						{#if !finance.demo}
+							<button class="icon-btn" title="Choose accounts" aria-label="Choose accounts from {item.institution_name}" onclick={() => chooseAccounts(item.id, item.institution_name, item.needs_accounts)}>
+								<Icon name="checklist" />
+							</button>
 							<button class="icon-btn" title="Disconnect" aria-label="Disconnect {item.institution_name}" disabled={busy === item.id} onclick={() => disconnect(item.id, item.institution_name)}>
 								{#if busy === item.id}<span class="spinner"></span>{:else}<Icon name="link_off" />{/if}
 							</button>

@@ -2,25 +2,27 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { error } from '@sveltejs/kit';
 import { PLAID_REDIRECT_URI } from '$app/env/private';
-import type { FinanceItem } from '#lib/finance/types.ts';
+import type { AccountChoice, FinanceItem } from '#lib/finance/types.ts';
 import { decryptJson, encryptJson } from '../crypto.ts';
 import { check } from '../db-error.ts';
 import { adminClient } from '../supabase.ts';
-import { createLinkToken, exchangePublicToken, getInstitutionName, getItem, PlaidError, removeItem } from './plaid.ts';
+import { createLinkToken, exchangePublicToken, getAccounts, getInstitutionName, getItem, PlaidError, removeItem } from './plaid.ts';
 
-export const ITEM_COLUMNS = 'id, institution_id, institution_name, status, error, history_status, last_synced_at, created_at';
+const ITEM_COLUMNS = 'id, institution_id, institution_name, status, error, history_status, selected_accounts, last_synced_at, created_at';
 
 /** A stored item, sync cursor included. Server only. */
-export interface ItemRow extends FinanceItem {
+export interface ItemRow extends Omit<FinanceItem, 'needs_accounts'> {
 	user_id: string;
 	plaid_item_id: string;
 	sync_cursor: string | null;
+	/** Plaid ids of the accounts the user chose; null means every account. */
+	selected_accounts: string[] | null;
 }
 
 export async function listItems(sb: SupabaseClient): Promise<FinanceItem[]> {
 	const { data, error: err } = await sb.from('finance_items').select(ITEM_COLUMNS).order('created_at');
 	check(err, 'Loading connected institutions');
-	return (data ?? []) as FinanceItem[];
+	return (data ?? []).map(({ selected_accounts, ...item }) => ({ ...item, needs_accounts: selected_accounts?.length === 0 }) as FinanceItem);
 }
 
 export async function listItemRows(sb: SupabaseClient): Promise<ItemRow[]> {
@@ -58,10 +60,25 @@ export async function linkToken(sb: SupabaseClient, userId: string, itemId?: str
 	return createLinkToken({ userId, accessToken, redirectUri: PLAID_REDIRECT_URI });
 }
 
+/** The institution's accounts as Plaid reports them now, with which ones the user has chosen. */
+export async function accountChoices(item: ItemRow): Promise<AccountChoice[]> {
+	const chosen = item.selected_accounts;
+	return (await getAccounts(await loadToken(item))).map((a) => ({
+		id: a.account_id,
+		name: a.name,
+		mask: a.mask,
+		type: a.type,
+		subtype: a.subtype,
+		balance: a.balances.current,
+		currency: a.balances.iso_currency_code ?? a.balances.unofficial_currency_code ?? 'USD',
+		selected: chosen === null || chosen.includes(a.account_id)
+	}));
+}
+
 /**
- * Finishes Link for a new connection: exchanges the public token and stores the item.
- * Connecting an institution that is already connected replaces the older connection, so
- * its accounts and transactions aren't counted twice.
+ * Finishes Link for a new connection: exchanges the public token and stores the item, with
+ * no accounts chosen yet. Connecting an institution that is already connected replaces the
+ * older connection, so its accounts and transactions aren't counted twice.
  */
 export async function connectItem(sb: SupabaseClient, publicToken: string, institution: { id: string | null; name: string | null }): Promise<ItemRow> {
 	const { access_token, item_id } = await exchangePublicToken(publicToken);
@@ -78,7 +95,7 @@ export async function connectItem(sb: SupabaseClient, publicToken: string, insti
 		const existing = institutionId ? (await listItemRows(sb)).filter((i) => i.institution_id === institutionId) : [];
 		const { data, error: err } = await sb
 			.from('finance_items')
-			.insert({ plaid_item_id: item_id, institution_id: institutionId, institution_name: name || 'Bank' })
+			.insert({ plaid_item_id: item_id, institution_id: institutionId, institution_name: name || 'Bank', selected_accounts: [] })
 			.select('*')
 			.single();
 		check(err, 'Saving institution');

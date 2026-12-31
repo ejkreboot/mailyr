@@ -47,12 +47,19 @@ async function post(url: string, body: unknown) {
 	return data;
 }
 
-export type LinkOutcome = { status: 'connected' | 'repaired'; institution: string | null } | { status: 'closed' };
+export type LinkOutcome =
+	| {
+			status: 'connected' | 'repaired';
+			institution: string | null;
+			/** Item id when the institution has several accounts and the user still has to choose which to add. */
+			choose?: string;
+	  }
+	| { status: 'closed' };
 
 /**
  * Opens Plaid Link. With `itemId` it repairs that connection; `resume` continues the
- * session a bank's OAuth redirect interrupted. Resolves once the server has stored (and
- * first synced) the connection, or when the user closes Link.
+ * session a bank's OAuth redirect interrupted. Resolves once the server has stored the
+ * connection (and synced it, unless accounts are still to be chosen), or when the user closes Link.
  */
 export async function openPlaidLink(opts: { itemId?: string; resume?: boolean } = {}): Promise<LinkOutcome> {
 	let session: { token: string; itemId?: string };
@@ -78,9 +85,13 @@ export async function openPlaidLink(opts: { itemId?: string; resume?: boolean } 
 				const institution = metadata.institution?.name ?? null;
 				try {
 					// A repaired connection keeps its access token: there is nothing to exchange.
-					if (session.itemId) await post('/api/finance/items', { itemId: session.itemId });
-					else await post('/api/finance/items', { publicToken, institution: { id: metadata.institution?.institution_id ?? null, name: institution } });
-					resolve({ status: session.itemId ? 'repaired' : 'connected', institution });
+					if (session.itemId) {
+						await post('/api/finance/items', { itemId: session.itemId });
+						resolve({ status: 'repaired', institution });
+					} else {
+						const res = await post('/api/finance/items', { publicToken, institution: { id: metadata.institution?.institution_id ?? null, name: institution } });
+						resolve({ status: 'connected', institution, choose: typeof res.choose === 'string' ? res.choose : undefined });
+					}
 				} catch (e) {
 					reject(e);
 				} finally {

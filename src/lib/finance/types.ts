@@ -12,8 +12,23 @@ export interface FinanceItem {
 	status: ItemStatus;
 	error: string | null;
 	history_status: HistoryStatus;
+	/** Connected, but the user hasn't chosen which accounts to add yet. */
+	needs_accounts: boolean;
 	last_synced_at: string | null;
 	created_at: string;
+}
+
+/** An account as the institution reports it, offered when choosing which accounts to add. */
+export interface AccountChoice {
+	/** Plaid account id. */
+	id: string;
+	name: string;
+	mask: string | null;
+	type: string;
+	subtype: string | null;
+	balance: number | null;
+	currency: string;
+	selected: boolean;
 }
 
 /** Row in public.finance_accounts. For credit and loan accounts, current_balance is the amount owed. */
