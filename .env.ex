@@ -13,3 +13,12 @@ MAILYR_ENCRYPTION_KEY=
 # Authorized redirect URI: <app origin>/accounts/connect/google/callback
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+
+# Plaid API keys for personal finance tools
+PLAID_CLIENT_ID=
+PLAID_SECRET=
+# Which Plaid environment the secret belongs to: production (default) or sandbox.
+PLAID_ENV=
+# Optional: <app origin>/finance/oauth, also registered in the Plaid dashboard.
+# Only needed for bank OAuth sign-in on mobile browsers; desktop uses a pop-up.
+PLAID_REDIRECT_URI=

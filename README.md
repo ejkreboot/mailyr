@@ -8,6 +8,10 @@ A web email manager: one console for all your mailboxes, with junk mail handled 
 - **Block**: future mail from a blocked sender goes straight to trash on every sync.
 - **Calendar**: a month view with your own events (create, edit, delete) plus read-only subscriptions to external calendars by iCal link (`https://` or `webcal://`). Unsubscribing removes the calendar and all of its events.
 - **To-do list** beside the calendar: drag (or use the arrow keys on the handle) to reorder; checking an item off removes it.
+- **Finance**: connect banks and cards through Plaid, then:
+  - **Balances**: net worth with a 90-day trend, every account grouped (cash, credit, investments, loans), credit utilisation, and the recurring charges due in the next 14 days.
+  - **Spending**: a month at a time — where income went (flow diagram), categories against their 3-month average, spending pace against the month before, a 12-month trend, and every transaction. Changing a transaction's category re-files everything from that merchant.
+  - **Subscriptions**: recurring charges found in the transaction history, split into subscriptions and bills. Charges worth a second look are listed first (a price rise, a yearly renewal coming up, several services of the same kind, mail from the merchant that is never opened). Each one shows its charge history and how to cancel: a direct link and steps for ~140 common services, or Apple / Google Play / PayPal / Amazon when the charge is billed through them. Mark one cancelled and Mailyr flags it if it charges again.
 
 Built with SvelteKit 3 (Svelte 5), Supabase (Auth + Postgres with RLS) and Vercel.
 
@@ -17,6 +21,7 @@ Built with SvelteKit 3 (Svelte 5), Supabase (Auth + Postgres with RLS) and Verce
 - Mailbox credentials (IMAP passwords, Google refresh tokens) are encrypted with AES-256-GCM (`MAILYR_ENCRYPTION_KEY`) and stored in `mail_account_secrets`. That table has RLS on and no policies, so only the server (service role) can read it.
 - Actions (archive, delete, read, star, spam) are applied at the provider first, then mirrored in the cache.
 - Sync runs on demand: when the app opens and the last sync is older than 5 minutes, from the **Sync now** button, and after sending.
+- Finance data comes from Plaid's `/transactions/sync` (up to two years of history) and is cached in Postgres (`finance_accounts`, `finance_transactions`). Plaid access tokens are encrypted like mailbox credentials and stored in `finance_item_secrets` (RLS on, no policies). It refreshes when a finance page opens and the last update is older than 6 hours, or from the update button. Recurring charges, categories and past balances are computed from the cached transactions on each load; only your decisions (kept / cancelled / hidden charges, merchant categories, hidden accounts) are stored.
 
 ```
 src/
@@ -31,10 +36,14 @@ src/
     unsubscribe.ts            unsubscribe engine
     calendar.ts               calendars, events, iCal subscriptions
     todos.ts                  to-do list
+    finance/                  Plaid client, bank connections, sync, data loader, sample data
+  lib/finance/                recurring-charge detection, spending rollups, balances, categories,
+                              cancellation directory (shared by server and browser)
+  lib/components/finance/     charts (line, columns, flow, charge history) and Plaid Link
     ical.ts                   iCal feed fetch (SSRF-guarded) + parse/recurrence expansion
   routes/(auth)/              login, auth callback, sign out
-  routes/(app)/               mail/, senders/, calendar/, compose/, accounts/, api/
-supabase/migrations/          schema, RLS, sender_summary view, calendar tables
+  routes/(app)/               mail/, senders/, calendar/, finance/, compose/, accounts/, api/
+supabase/migrations/          schema, RLS, sender_summary view, calendar, to-do and finance tables
 ```
 
 ## Setup
@@ -65,6 +74,9 @@ Copy `.env.ex` to `.env` and fill it in:
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only. Used only to read and write encrypted credentials. |
 | `MAILYR_ENCRYPTION_KEY` | `openssl rand -base64 32`. If you lose or change it, every mailbox has to be reconnected. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional; needed only for Gmail OAuth. |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET` | Optional; needed only for Finance. |
+| `PLAID_ENV` | `production` (default) or `sandbox`: the environment the secret belongs to. |
+| `PLAID_REDIRECT_URI` | Optional. `<origin>/finance/oauth`, also registered in the Plaid dashboard. Only needed for bank OAuth sign-in on mobile browsers; desktop browsers use a pop-up. |
 
 ### 3. Gmail (optional)
 
@@ -82,7 +94,15 @@ In Google Cloud Console, in the project that holds your OAuth client:
 
 Mailyr requests the `gmail.modify` scope (read, label, trash and send). This is a restricted scope: to publish the app to other users, Google requires app verification. Without OAuth you can still add Gmail over IMAP with an app password.
 
-### 4. Run
+### 4. Finance (optional)
+
+Create keys at [dashboard.plaid.com](https://dashboard.plaid.com) with the **Transactions** product enabled, set them in `.env`, and apply the finance migration (`supabase db push`). Then open **Finance → Balances** and choose **Connect a bank**. The first connection imports recent months within seconds and the rest of the two-year history over the next few minutes; the page keeps checking while it is open.
+
+Plaid bills Transactions per connected institution per month in production. Disconnecting an institution in Mailyr ends the connection at Plaid as well.
+
+With a sandbox secret (`PLAID_ENV=sandbox`), Plaid's test institutions accept `user_good` / `pass_good`. In development you can also look at the views with built-in sample data and no bank at all: open `/finance?demo=1` (and `/finance?demo=0` to go back). Sample mode never reads or writes the finance tables.
+
+### 5. Run
 
 ```bash
 npm install
@@ -107,3 +127,5 @@ The project uses `@sveltejs/adapter-vercel` (Node 24, 60s function limit for syn
 - Sync is pull-based and runs on request; there is no background sync or push yet.
 - Initial sync pulls the newest 250 messages per folder; older mail isn't imported yet.
 - Outlook.com and many Microsoft 365 tenants have disabled password IMAP; OAuth for Microsoft isn't implemented yet.
+- Finance is US-only (Plaid `country_codes: ['US']`) and assumes one currency for totals. There are no Plaid webhooks: data updates when a finance page is open. Investment and loan accounts show a balance only; their past balances aren't reconstructed.
+- A recurring charge needs to repeat before it is found: three times for monthly charges, twice for yearly ones. The cancellation directory was compiled on 2026-12-31; services change their account pages, so a link may land one step away from the cancel button.

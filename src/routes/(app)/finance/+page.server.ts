@@ -1,0 +1,42 @@
+import { balanceHistory, netWorthHistory, totals } from '#lib/finance/balances.ts';
+import { categoryOf } from '#lib/finance/categories.ts';
+import { addDays, localToday } from '#lib/finance/dates.ts';
+import { detectRecurring } from '#lib/finance/recurring.ts';
+import { loadLedger } from '#lib/server/finance/ledger.ts';
+import type { PageServerLoad } from './$types';
+
+/** Days of balance history drawn. */
+const DAYS = 90;
+/** How far ahead expected charges are listed. */
+const AHEAD = 14;
+
+export const load: PageServerLoad = async (event) => {
+	event.depends('app:finance');
+	await event.parent();
+	const ledger = await loadLedger(event);
+	const today = localToday();
+
+	const histories = ledger.accounts.filter((a) => !a.hidden).map((account) => ({ account, history: balanceHistory(account, ledger.transactions, today, DAYS) }));
+	const history = new Map(histories.map((h) => [h.account.id, h.history]));
+	const institution = new Map(ledger.items.map((i) => [i.id, i.institution_name]));
+
+	const until = addDays(today, AHEAD);
+	const upcoming = detectRecurring(ledger.transactions, today, (t) => categoryOf(t, ledger.categoryRules))
+		.filter((s) => s.active && s.next >= addDays(today, -1) && s.next <= until && !['cancelled', 'ignored'].includes(ledger.recurringStates[s.key]?.state ?? ''))
+		.sort((a, b) => a.next.localeCompare(b.next))
+		.map((s) => ({ key: s.key, merchant: s.merchant, amount: s.amount, currency: s.currency, next: s.next < today ? today : s.next, variable: s.variable }));
+
+	return {
+		today,
+		days: DAYS,
+		totals: totals(ledger.accounts),
+		/** Net worth by day; only meaningful when some account has transactions to work back from. */
+		trend: histories.some((h) => h.account.type === 'depository' || h.account.type === 'credit') ? netWorthHistory(histories, today, DAYS) : [],
+		accounts: ledger.accounts.map((a) => ({
+			...a,
+			institution: institution.get(a.item_id) ?? '',
+			history: !a.hidden && (a.type === 'depository' || a.type === 'credit') ? (history.get(a.id) ?? null) : null
+		})),
+		upcoming
+	};
+};

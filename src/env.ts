@@ -37,5 +37,24 @@ export const variables = defineEnvVars({
 	GOOGLE_CLIENT_SECRET: {
 		schema: optional,
 		description: 'Google OAuth client secret (Gmail import)'
+	},
+	PLAID_CLIENT_ID: {
+		schema: optional,
+		description: 'Plaid client id (finance). Optional: bank connections are disabled without it.'
+	},
+	PLAID_SECRET: {
+		schema: optional,
+		description: 'Plaid secret for PLAID_ENV'
+	},
+	PLAID_ENV: {
+		schema: (value) => {
+			if (value && value !== 'production' && value !== 'sandbox') throw new Error('PLAID_ENV must be "production" or "sandbox"');
+			return value || 'production';
+		},
+		description: 'Plaid environment the keys belong to: production (default) or sandbox'
+	},
+	PLAID_REDIRECT_URI: {
+		schema: optional,
+		description: 'Optional. <origin>/finance/oauth, registered in the Plaid dashboard; needed only for bank OAuth on mobile browsers.'
 	}
 });

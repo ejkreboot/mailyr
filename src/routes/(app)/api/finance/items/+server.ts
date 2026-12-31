@@ -1,0 +1,49 @@
+import { error, json } from '@sveltejs/kit';
+import { connectItem, disconnectItem, getItemRow, markRepaired } from '#lib/server/finance/items.ts';
+import { PlaidError } from '#lib/server/finance/plaid.ts';
+import { syncItem } from '#lib/server/finance/sync.ts';
+import type { RequestHandler } from './$types';
+
+async function body(request: Request): Promise<Record<string, unknown>> {
+	const data = await request.json().catch(() => null);
+	if (!data || typeof data !== 'object') error(400, 'Expected JSON body');
+	return data;
+}
+
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null);
+
+/**
+ * POST { publicToken, institution: { id, name } } — finish connecting a new institution.
+ * POST { itemId } — a connection was repaired in Link's update mode.
+ * Either way the institution is synced before returning.
+ */
+export const POST: RequestHandler = async ({ request, locals }) => {
+	const data = await body(request);
+	try {
+		let item;
+		if (typeof data.publicToken === 'string') {
+			const institution = (data.institution ?? {}) as Record<string, unknown>;
+			item = await connectItem(locals.supabase, data.publicToken, { id: text(institution.id), name: text(institution.name) });
+		} else if (typeof data.itemId === 'string') {
+			await markRepaired(locals.supabase, data.itemId);
+			item = await getItemRow(locals.supabase, data.itemId);
+		} else error(400, 'Provide publicToken or itemId');
+		return json({ result: await syncItem(locals.supabase, item) });
+	} catch (e) {
+		if (e instanceof PlaidError) error(502, e.display ?? e.message);
+		throw e;
+	}
+};
+
+/** DELETE { id } — disconnect an institution and remove its accounts and transactions. */
+export const DELETE: RequestHandler = async ({ request, locals }) => {
+	const id = text((await body(request)).id);
+	if (!id) error(400, 'Provide id');
+	try {
+		await disconnectItem(locals.supabase, id);
+	} catch (e) {
+		if (e instanceof PlaidError) error(502, e.display ?? e.message);
+		throw e;
+	}
+	return json({ ok: true });
+};

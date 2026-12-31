@@ -105,6 +105,22 @@
 			</div>
 
 			<div>
+				<div class="eyebrow section">Finance</div>
+				<a class="nav-item" class:active={page.url.pathname === '/finance'} href="/finance">
+					<Icon name="account_balance_wallet" />
+					<span class="grow">Balances</span>
+				</a>
+				<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/spending')} href="/finance/spending">
+					<Icon name="bar_chart" />
+					<span class="grow">Spending</span>
+				</a>
+				<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/recurring')} href="/finance/recurring">
+					<Icon name="autorenew" />
+					<span class="grow">Subscriptions</span>
+				</a>
+			</div>
+
+			<div>
 				<div class="eyebrow section">Junk control</div>
 				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
 					<Icon name="group" />

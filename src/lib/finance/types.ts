@@ -1,0 +1,89 @@
+// Finance types, safe for client and server.
+
+export type ItemStatus = 'ok' | 'login_required' | 'error';
+/** How much history Plaid has delivered: nothing yet, the recent months, or all of it. */
+export type HistoryStatus = 'pending' | 'initial' | 'complete';
+
+/** A connected institution (row in public.finance_items, without the sync cursor). */
+export interface FinanceItem {
+	id: string;
+	institution_id: string | null;
+	institution_name: string;
+	status: ItemStatus;
+	error: string | null;
+	history_status: HistoryStatus;
+	last_synced_at: string | null;
+	created_at: string;
+}
+
+/** Row in public.finance_accounts. For credit and loan accounts, current_balance is the amount owed. */
+export interface FinanceAccount {
+	id: string;
+	item_id: string;
+	name: string;
+	official_name: string | null;
+	mask: string | null;
+	/** Plaid account type: depository, credit, loan, investment, other. */
+	type: string;
+	subtype: string | null;
+	current_balance: number | null;
+	available_balance: number | null;
+	credit_limit: number | null;
+	currency: string;
+	hidden: boolean;
+}
+
+/** Row in public.finance_transactions. */
+export interface Txn {
+	id: string;
+	account_id: string;
+	/** Posting date, `YYYY-MM-DD`. */
+	date: string;
+	/** Raw description from the institution. */
+	name: string;
+	/** Display name. */
+	merchant: string;
+	/** Normalised merchant name (see merchantKey). */
+	merchant_key: string;
+	/** Positive: money out. Negative: money in. */
+	amount: number;
+	currency: string;
+	pending: boolean;
+	pfc_primary: string | null;
+	pfc_detailed: string | null;
+	website: string | null;
+	channel: string | null;
+}
+
+export type RecurringState = 'keep' | 'cancelled' | 'ignored';
+
+/** Everything the finance views are computed from. */
+export interface Ledger {
+	items: FinanceItem[];
+	/** All accounts, hidden ones included. */
+	accounts: FinanceAccount[];
+	/** Transactions of visible accounts, newest first. */
+	transactions: Txn[];
+	/** merchant_key → category id chosen by the user. */
+	categoryRules: Record<string, string>;
+	/** stream key → the user's decision. */
+	recurringStates: Record<string, { state: RecurringState; decided_at: string }>;
+	/** Sample data (development only). */
+	demo: boolean;
+}
+
+/** Account groups on the balances view. */
+export type AccountGroup = 'cash' | 'credit' | 'investment' | 'loan' | 'other';
+
+export function accountGroup(a: Pick<FinanceAccount, 'type'>): AccountGroup {
+	if (a.type === 'depository') return 'cash';
+	if (a.type === 'credit') return 'credit';
+	if (a.type === 'investment' || a.type === 'brokerage') return 'investment';
+	if (a.type === 'loan') return 'loan';
+	return 'other';
+}
+
+/** Credit cards and loans count against net worth. */
+export function isLiability(a: Pick<FinanceAccount, 'type'>): boolean {
+	return a.type === 'credit' || a.type === 'loan';
+}

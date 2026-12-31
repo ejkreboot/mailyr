@@ -1,0 +1,113 @@
+// Connected institutions: linking through Plaid, encrypted access tokens, removal.
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { error } from '@sveltejs/kit';
+import { PLAID_REDIRECT_URI } from '$app/env/private';
+import type { FinanceItem } from '#lib/finance/types.ts';
+import { decryptJson, encryptJson } from '../crypto.ts';
+import { check } from '../db-error.ts';
+import { adminClient } from '../supabase.ts';
+import { createLinkToken, exchangePublicToken, getInstitutionName, getItem, PlaidError, removeItem } from './plaid.ts';
+
+export const ITEM_COLUMNS = 'id, institution_id, institution_name, status, error, history_status, last_synced_at, created_at';
+
+/** A stored item, sync cursor included. Server only. */
+export interface ItemRow extends FinanceItem {
+	user_id: string;
+	plaid_item_id: string;
+	sync_cursor: string | null;
+}
+
+export async function listItems(sb: SupabaseClient): Promise<FinanceItem[]> {
+	const { data, error: err } = await sb.from('finance_items').select(ITEM_COLUMNS).order('created_at');
+	check(err, 'Loading connected institutions');
+	return (data ?? []) as FinanceItem[];
+}
+
+export async function listItemRows(sb: SupabaseClient): Promise<ItemRow[]> {
+	const { data, error: err } = await sb.from('finance_items').select('*').order('created_at');
+	check(err, 'Loading connected institutions');
+	return (data ?? []) as ItemRow[];
+}
+
+/** Loads an item through RLS, so a user can only ever reach their own. 404s otherwise. */
+export async function getItemRow(sb: SupabaseClient, id: string): Promise<ItemRow> {
+	const { data, error: err } = await sb.from('finance_items').select('*').eq('id', id).maybeSingle();
+	check(err, 'Loading institution');
+	if (!data) error(404, 'Institution not found');
+	return data as ItemRow;
+}
+
+async function storeToken(itemId: string, accessToken: string) {
+	const { error: err } = await adminClient()
+		.from('finance_item_secrets')
+		.upsert({ item_id: itemId, ciphertext: encryptJson({ accessToken }), updated_at: new Date().toISOString() });
+	check(err, 'Storing bank connection');
+}
+
+/** The access token of an item already loaded through RLS (which proves ownership). */
+export async function loadToken(item: Pick<ItemRow, 'id'>): Promise<string> {
+	const { data, error: err } = await adminClient().from('finance_item_secrets').select('ciphertext').eq('item_id', item.id).maybeSingle();
+	check(err, 'Loading bank connection');
+	if (!data) throw new Error('No credentials stored for this institution; connect it again.');
+	return decryptJson<{ accessToken: string }>(data.ciphertext).accessToken;
+}
+
+/** A Link token: for a new connection, or with `itemId` to repair an existing one. */
+export async function linkToken(sb: SupabaseClient, userId: string, itemId?: string): Promise<string> {
+	const accessToken = itemId ? await loadToken(await getItemRow(sb, itemId)) : undefined;
+	return createLinkToken({ userId, accessToken, redirectUri: PLAID_REDIRECT_URI });
+}
+
+/**
+ * Finishes Link for a new connection: exchanges the public token and stores the item.
+ * Connecting an institution that is already connected replaces the older connection, so
+ * its accounts and transactions aren't counted twice.
+ */
+export async function connectItem(sb: SupabaseClient, publicToken: string, institution: { id: string | null; name: string | null }): Promise<ItemRow> {
+	const { access_token, item_id } = await exchangePublicToken(publicToken);
+	let institutionId = institution.id;
+	let name = institution.name;
+	try {
+		if (!institutionId) institutionId = (await getItem(access_token)).institution_id;
+		if (!name && institutionId) name = await getInstitutionName(institutionId);
+	} catch {
+		// Naming is cosmetic; the connection itself is good.
+	}
+
+	try {
+		const existing = institutionId ? (await listItemRows(sb)).filter((i) => i.institution_id === institutionId) : [];
+		const { data, error: err } = await sb
+			.from('finance_items')
+			.insert({ plaid_item_id: item_id, institution_id: institutionId, institution_name: name || 'Bank' })
+			.select('*')
+			.single();
+		check(err, 'Saving institution');
+		const item = data as ItemRow;
+		await storeToken(item.id, access_token);
+		for (const old of existing) await disconnectItem(sb, old.id).catch(() => {});
+		return item;
+	} catch (e) {
+		// Don't leave a live (billed) connection behind that Mailyr has no record of.
+		await removeItem(access_token).catch(() => {});
+		throw e;
+	}
+}
+
+/** After Link's update mode succeeds, the connection works again. */
+export async function markRepaired(sb: SupabaseClient, itemId: string) {
+	const { error: err } = await sb.from('finance_items').update({ status: 'ok', error: null }).eq('id', itemId);
+	check(err, 'Updating institution');
+}
+
+/** Ends the connection at Plaid, then removes the item with its accounts and transactions. */
+export async function disconnectItem(sb: SupabaseClient, itemId: string) {
+	const item = await getItemRow(sb, itemId);
+	try {
+		await removeItem(await loadToken(item));
+	} catch (e) {
+		// Already gone at Plaid (or never stored): nothing left to end there.
+		if (e instanceof PlaidError && e.code !== 'ITEM_NOT_FOUND' && e.code !== 'INVALID_ACCESS_TOKEN') throw e;
+	}
+	const { error: err } = await sb.from('finance_items').delete().eq('id', item.id);
+	check(err, 'Removing institution');
+}
