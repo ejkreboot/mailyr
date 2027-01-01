@@ -10,6 +10,10 @@ SUPABASE_PROJECT_REF=
 # Encrypts stored mailbox passwords / OAuth tokens. Changing it orphans existing connections.
 MAILYR_ENCRYPTION_KEY=
 
+# "true" lets the sign-in page create accounts. Off unless set.
+# Supabase must allow it too: Authentication → Sign In / Providers → Allow new users to sign up.
+ALLOW_SIGNUPS=
+
 # Google OAuth (Gmail import). Optional.
 # Authorized redirect URI: <app origin>/accounts/connect/google/callback
 GOOGLE_CLIENT_ID=

@@ -30,6 +30,14 @@ export const variables = defineEnvVars({
 		},
 		description: 'AES-256-GCM key (base64, 32 bytes) for encrypting mailbox credentials at rest'
 	},
+	ALLOW_SIGNUPS: {
+		schema: (value) => {
+			if (value && value !== 'true' && value !== 'false') throw new Error('ALLOW_SIGNUPS must be "true" or "false"');
+			return value === 'true';
+		},
+		description:
+			'"true" lets the sign-in page create accounts. Off by default. Supabase must allow signups too (Authentication → Sign In / Providers).'
+	},
 	GOOGLE_CLIENT_ID: {
 		schema: optional,
 		description: 'Google OAuth client id (Gmail import). Optional: Gmail import is disabled without it.'

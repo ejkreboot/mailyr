@@ -53,6 +53,8 @@
 	</button>
 </form>
 
-<button class="btn btn-ghost btn-sm" type="button" onclick={() => (mode = mode === 'signin' ? 'signup' : 'signin')}>
-	{mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
-</button>
+{#if data.signups}
+	<button class="btn btn-ghost btn-sm" type="button" onclick={() => (mode = mode === 'signin' ? 'signup' : 'signin')}>
+		{mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
+	</button>
+{/if}

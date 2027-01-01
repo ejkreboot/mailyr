@@ -64,6 +64,8 @@ You can also paste `supabase/migrations/20261206000000_init.sql` into the SQL ed
 
 Under **Authentication → URL Configuration**, set the Site URL to your app origin and add `<origin>/auth/callback` to the redirect URLs, so email confirmation links work.
 
+New signups are closed by default. The anon key is public, so hiding the form isn't enough: turn off **Allow new users to sign up** under **Authentication → Sign In / Providers** as well. Existing accounts keep working, and users can still be added from the Supabase dashboard. To open signups again, turn that setting back on and set `ALLOW_SIGNUPS=true`.
+
 Sign-in takes a password and a code from an authenticator app (TOTP, on by default under **Authentication → Multi-Factor**). A first sign-in walks through scanning the QR code; nothing in the app opens until a code is verified. More authenticators can be added under **Accounts → Two-step sign-in**; keep a second one as the fallback for a lost phone, since there are no recovery codes. The `require_mfa` migration enforces the same rule in the database, so apply it only after this version of the app is deployed.
 
 ### 2. Environment
@@ -75,6 +77,7 @@ Copy `.env.ex` to `.env` and fill it in:
 | `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY` | Project Settings → API |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only. Used only to read and write encrypted credentials. |
 | `MAILYR_ENCRYPTION_KEY` | `openssl rand -base64 32`. If you lose or change it, every mailbox has to be reconnected. |
+| `ALLOW_SIGNUPS` | `true` lets the sign-in page create accounts. Off unless set. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional; needed only for Gmail OAuth. |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | Optional; needed only for Finance. |
 | `PLAID_ENV` | `production` (default) or `sandbox`: the environment the secret belongs to. |
