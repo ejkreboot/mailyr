@@ -356,9 +356,11 @@ export function createGmailProvider(credentials: GmailCredentials, ctx: Provider
 				inReplyTo: message.inReplyTo ?? undefined,
 				references: message.references ?? undefined
 			});
-			const raw = await new Promise<Buffer>((resolve, reject) =>
-				composer.compile().build((err, buf) => (err ? reject(err) : resolve(buf)))
-			);
+			const mail = composer.compile();
+			// Gmail takes the recipients from the headers, so Bcc has to be in them (the composer
+			// leaves it out by default). Gmail removes it from the copies it delivers.
+			mail.keepBcc = true;
+			const raw = await new Promise<Buffer>((resolve, reject) => mail.build((err, buf) => (err ? reject(err) : resolve(buf))));
 			await api('/messages/send', { method: 'POST', body: { raw: base64urlEncode(raw) } });
 		},
 

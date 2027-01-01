@@ -75,13 +75,18 @@ export class QuotaLimiter {
 		this.tokens = rate;
 	}
 
-	/** Waits until `cost` units are available, then spends them. */
+	/**
+	 * Waits until `cost` units are available, then spends them. The bucket holds one second's worth,
+	 * which a single call can exceed (a send costs 100): that call waits for a full bucket and
+	 * overdraws it, and the calls after it wait for the difference.
+	 */
 	async take(cost: number): Promise<void> {
 		for (;;) {
 			const now = Date.now();
 			this.tokens = Math.min(this.rate, this.tokens + ((now - this.last) / 1000) * this.rate);
 			this.last = now;
-			const wait = Math.max(this.pausedUntil - now, this.tokens >= cost ? 0 : ((cost - this.tokens) / this.rate) * 1000);
+			const needed = Math.min(cost, this.rate);
+			const wait = Math.max(this.pausedUntil - now, this.tokens >= needed ? 0 : ((needed - this.tokens) / this.rate) * 1000);
 			if (wait <= 0) {
 				this.tokens -= cost;
 				return;
