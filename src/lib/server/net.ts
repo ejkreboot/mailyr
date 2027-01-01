@@ -1,7 +1,12 @@
-// SSRF guard for outbound connections to user-supplied mail servers.
+// SSRF guard for outbound connections to addresses that users or senders supply: mail servers,
+// calendar feeds and unsubscribe links.
 // Only node: imports here, so it can be unit-tested with plain `node`.
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { isIP, type LookupFunction } from 'node:net';
+import { pipeline, type Readable } from 'node:stream';
+import { createBrotliDecompress, createGunzip } from 'node:zlib';
 
 export const IMAP_PORTS: readonly number[] = [143, 993];
 export const SMTP_PORTS: readonly number[] = [25, 465, 587, 2525];
@@ -95,7 +100,7 @@ export function isPublicAddress(ip: string): boolean {
  */
 export async function resolvePublicHost(host: string): Promise<{ address: string; family: 4 | 6 }> {
 	const name = String(host ?? '').trim();
-	if (!name || name.length > 253 || !/^[A-Za-z0-9.:-]+$/.test(name)) throw new BlockedHostError(NOT_ALLOWED);
+	if (!name || name.length > 253 || !/^[A-Za-z0-9._:-]+$/.test(name)) throw new BlockedHostError(NOT_ALLOWED);
 
 	const literal = isIP(name);
 	if (literal) {
@@ -119,4 +124,58 @@ export async function resolvePublicHost(host: string): Promise<{ address: string
 	// All are safe; prefer IPv4 since only one is dialled and many hosts have no IPv6 route.
 	const pick = found.find((a) => a.family === 4) ?? found[0];
 	return { address: pick.address, family: pick.family === 6 ? 6 : 4 };
+}
+
+export interface PublicResponse {
+	status: number;
+	headers: IncomingHttpHeaders;
+	/** Decompressed. Read it or destroy() it: until then the connection stays open. */
+	body: Readable;
+}
+
+/**
+ * One HTTP(S) request to a URL that isn't trusted. The host is resolved and checked once and the
+ * connection goes to that address, which fetch() can't promise: it looks the name up again, and
+ * by then the answer can be a private address. Redirects are returned, not followed, so that
+ * each hop comes back through here.
+ */
+export async function requestPublicUrl(
+	url: URL,
+	init: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string; signal: AbortSignal }
+): Promise<PublicResponse> {
+	if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new BlockedHostError(NOT_ALLOWED);
+	const host = url.hostname.replace(/^\[|\]$/g, '');
+	const pinned = await resolvePublicHost(host);
+	// Called in place of DNS when connecting; for an IP literal it isn't called at all.
+	const pinnedLookup: LookupFunction = (_name, options, callback) =>
+		options.all ? callback(null, [pinned]) : callback(null, pinned.address, pinned.family);
+
+	const res = await new Promise<IncomingMessage>((resolve, reject) => {
+		const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+		const req = send(
+			{
+				host,
+				port: url.port || undefined,
+				path: url.pathname + url.search,
+				method: init.method ?? 'GET',
+				headers: { 'user-agent': 'Mailyr/1.0', accept: '*/*', 'accept-encoding': 'gzip, br', ...init.headers },
+				lookup: pinnedLookup,
+				agent: false, // a connection of its own, never one pooled for another request
+				signal: init.signal
+			},
+			resolve
+		);
+		req.on('error', reject);
+		req.end(init.body);
+	});
+	// Errors reach whoever reads the body; without a listener, one after that would end the process.
+	res.on('error', () => {});
+
+	const encoding = res.headers['content-encoding']?.trim().toLowerCase();
+	const decoder = encoding === 'gzip' || encoding === 'x-gzip' ? createGunzip() : encoding === 'br' ? createBrotliDecompress() : null;
+	return {
+		status: res.statusCode ?? 0,
+		headers: res.headers,
+		body: decoder ? pipeline(res, decoder, () => {}) : res
+	};
 }

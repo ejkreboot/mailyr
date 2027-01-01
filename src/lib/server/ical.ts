@@ -1,9 +1,8 @@
 // iCal support: SSRF-hardened feed fetching, and expansion of VEVENTs (incl. recurrence) into concrete
 // occurrences for both feed subscriptions and .ics file imports.
 import ICAL from 'ical.js';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 import { runInNewContext } from 'node:vm';
+import { BlockedHostError, requestPublicUrl, type PublicResponse } from './net.ts';
 
 export interface ParsedEvent {
 	external_id: string; // `${UID}|${occurrence start as UTC ISO}`
@@ -65,105 +64,29 @@ export function normalizeFeedUrl(input: string): string {
 	return u.href;
 }
 
-function ipv4Blocked(ip: string): boolean {
-	const p = ip.split('.').map(Number);
-	const [a, b] = p;
-	if (a === 0 || a === 10 || a === 127) return true;
-	if (a === 100 && b >= 64 && b <= 127) return true;
-	if (a === 169 && b === 254) return true;
-	if (a === 172 && b >= 16 && b <= 31) return true;
-	if (a === 192 && b === 168) return true;
-	if (a === 192 && b === 0 && p[2] === 0) return true;
-	if (a === 198 && (b === 18 || b === 19)) return true;
-	if (a >= 224) return true; // multicast, reserved, broadcast
-	return false;
-}
-
-function ipv6Blocked(ip: string): boolean {
-	let s = ip.toLowerCase();
-	const zone = s.indexOf('%');
-	if (zone >= 0) s = s.slice(0, zone);
-	// Embedded IPv4 in dotted form (::ffff:1.2.3.4, ::1.2.3.4, 64:ff9b::1.2.3.4)
-	const dotted = s.match(/(\d+\.\d+\.\d+\.\d+)$/);
-	if (dotted) {
-		const v4 = dotted[1];
-		const head = s.slice(0, s.length - v4.length);
-		if (/^(::ffff:|::|64:ff9b::)$/.test(head) || /^[0:]*:(ffff:)?$/.test(head)) return ipv4Blocked(v4);
-		return true;
-	}
-	// Expand to 8 groups
-	const [left, right] = s.split('::');
-	const l = left ? left.split(':') : [];
-	const r = right !== undefined && right ? right.split(':') : [];
-	const groups = s.includes('::') ? [...l, ...Array(8 - l.length - r.length).fill('0'), ...r] : l;
-	if (groups.length !== 8) return true;
-	const n = groups.map((g) => parseInt(g || '0', 16));
-	if (n.some((x) => Number.isNaN(x))) return true;
-	if (n.every((x) => x === 0)) return true; // ::
-	if (n.slice(0, 7).every((x) => x === 0) && n[7] === 1) return true; // ::1
-	const hi = n[0];
-	// IPv4-mapped / compatible / NAT64 given in hex form: check embedded v4
-	const embedded = `${n[6] >> 8}.${n[6] & 255}.${n[7] >> 8}.${n[7] & 255}`;
-	if (n.slice(0, 5).every((x) => x === 0) && (n[5] === 0xffff || n[5] === 0)) return ipv4Blocked(embedded);
-	if (n[0] === 0x64 && n[1] === 0xff9b && n.slice(2, 6).every((x) => x === 0)) return ipv4Blocked(embedded);
-	if ((hi & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
-	if ((hi & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-	if ((hi & 0xffc0) === 0xfec0) return true; // site-local
-	if ((hi & 0xff00) === 0xff00) return true; // multicast
-	if (hi === 0x2001 && n[1] === 0x0db8) return true; // documentation
-	if (hi === 0x2002) return ipv4Blocked(`${n[1] >> 8}.${n[1] & 255}.${n[2] >> 8}.${n[2] & 255}`); // 6to4
-	return false;
-}
-
-function addressBlocked(ip: string): boolean {
-	const v = isIP(ip);
-	if (v === 4) return ipv4Blocked(ip);
-	if (v === 6) return ipv6Blocked(ip);
-	return true;
-}
-
-async function assertPublicUrl(url: URL): Promise<void> {
-	if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Calendar URLs must use http or https');
-	if (url.username || url.password) throw new Error('Calendar URLs with embedded credentials are not supported');
-	const host = url.hostname.replace(/^\[|\]$/g, '');
-	const blocked = new Error('That address is not allowed');
-	if (isIP(host)) {
-		if (addressBlocked(host)) throw blocked;
-		return;
-	}
-	if (/(^|\.)localhost$/i.test(host)) throw blocked;
-	let addrs: { address: string }[];
-	try {
-		addrs = await lookup(host, { all: true });
-	} catch {
-		throw new Error('Could not resolve the calendar host');
-	}
-	if (!addrs.length || addrs.some((a) => addressBlocked(a.address))) throw blocked;
-}
-
 /** Fetch the feed text safely (SSRF-checked, size and time limited). */
 export async function fetchFeed(url: string): Promise<string> {
 	let current = new URL(normalizeFeedUrl(url));
 	const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-	let res: Response | null = null;
+	let res: PublicResponse | null = null;
 	for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-		await assertPublicUrl(current);
+		if (current.username || current.password) throw new Error('Calendar URLs with embedded credentials are not supported');
 		try {
-			res = await fetch(current, {
-				redirect: 'manual',
+			res = await requestPublicUrl(current, {
 				signal,
-				headers: { Accept: 'text/calendar, */*', 'User-Agent': 'Mailyr-Calendar/1.0' }
+				headers: { accept: 'text/calendar, */*', 'user-agent': 'Mailyr-Calendar/1.0' }
 			});
 		} catch (e) {
+			if (e instanceof BlockedHostError) throw e;
 			if (signal.aborted) throw new Error('The calendar feed took too long to respond');
 			throw new Error('Could not reach the calendar feed');
 		}
-		if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-			await res.body?.cancel().catch(() => {});
+		if (res.status >= 300 && res.status < 400 && res.headers.location) {
+			res.body.destroy();
 			if (hop === MAX_REDIRECTS) throw new Error('Feed redirected too many times');
 			let next: URL;
 			try {
-				next = new URL(res.headers.get('location')!, current);
+				next = new URL(res.headers.location, current);
 			} catch {
 				throw new Error('Feed returned an invalid redirect');
 			}
@@ -175,35 +98,28 @@ export async function fetchFeed(url: string): Promise<string> {
 	}
 	if (!res) throw new Error('Feed redirected too many times');
 	if (res.status < 200 || res.status >= 300) {
-		await res.body?.cancel().catch(() => {});
+		res.body.destroy();
 		throw new Error(`Feed returned HTTP ${res.status}`);
 	}
 	const tooBig = new Error('Feed is larger than 10 MB');
-	const declared = Number(res.headers.get('content-length'));
+	const declared = Number(res.headers['content-length']);
 	if (Number.isFinite(declared) && declared > MAX_BYTES) {
-		await res.body?.cancel().catch(() => {});
+		res.body.destroy();
 		throw tooBig;
 	}
-	const chunks: Uint8Array[] = [];
+	const chunks: Buffer[] = [];
 	let total = 0;
-	if (res.body) {
-		const reader = res.body.getReader();
-		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				total += value.byteLength;
-				if (total > MAX_BYTES) {
-					await reader.cancel().catch(() => {});
-					throw tooBig;
-				}
-				chunks.push(value);
-			}
-		} catch (e) {
-			if (e === tooBig) throw e;
-			if (signal.aborted) throw new Error('The calendar feed took too long to respond');
-			throw new Error('Could not read the calendar feed');
+	try {
+		// Leaving the loop early (too big) also closes the connection.
+		for await (const chunk of res.body as AsyncIterable<Buffer>) {
+			total += chunk.byteLength;
+			if (total > MAX_BYTES) throw tooBig;
+			chunks.push(chunk);
 		}
+	} catch (e) {
+		if (e === tooBig) throw e;
+		if (signal.aborted) throw new Error('The calendar feed took too long to respond');
+		throw new Error('Could not read the calendar feed');
 	}
 	const text = new TextDecoder('utf-8').decode(Buffer.concat(chunks));
 	if (!/^[\s﻿]*BEGIN:VCALENDAR/i.test(text)) throw new Error('That URL did not return an iCal calendar');
