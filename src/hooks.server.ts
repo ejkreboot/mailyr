@@ -5,6 +5,8 @@ import { secondFactorPath, sessionAal } from '#lib/server/auth.ts';
 import { toDbError } from '#lib/server/db-error.ts';
 import { PUBLIC_SUPABASE_ANON_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
 
+// Readable without signing in: these exact pages, and everything under the sign-in paths.
+const PUBLIC_PAGES = ['/', '/privacy', '/terms'];
 const PUBLIC_PATHS = ['/login', '/auth/'];
 
 const supabase: Handle = async ({ event, resolve }) => {
@@ -34,10 +36,10 @@ const supabase: Handle = async ({ event, resolve }) => {
 const json = (status: number, message: string) =>
 	new Response(JSON.stringify({ message }), { status, headers: { 'content-type': 'application/json' } });
 
-// Everything outside the sign-in pages needs a password and a verified second factor (aal2).
+// Everything outside the public and sign-in pages needs a password and a verified second factor (aal2).
 const guard: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
-	const isPublic = path === '/' || PUBLIC_PATHS.some((p) => path.startsWith(p));
+	const isPublic = PUBLIC_PAGES.includes(path) || PUBLIC_PATHS.some((p) => path.startsWith(p));
 	if (isPublic || event.locals.aal === 'aal2') return resolve(event);
 
 	const { user } = event.locals;

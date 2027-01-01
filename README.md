@@ -41,6 +41,7 @@ src/
                               cancellation directory (shared by server and browser)
   lib/components/finance/     charts (line, columns, flow, charge history) and Plaid Link
     ical.ts                   iCal feed fetch (SSRF-guarded) + parse/recurrence expansion
+  routes/(public)/            landing page, privacy policy, terms of service
   routes/(auth)/              login, auth callback, sign out
   routes/(app)/               mail/, senders/, calendar/, finance/, compose/, accounts/, api/
 supabase/migrations/          schema, RLS, sender_summary view, calendar, to-do and finance tables
