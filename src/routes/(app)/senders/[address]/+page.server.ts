@@ -9,7 +9,8 @@ const PAGE_SIZE = 50;
 export const load: PageServerLoad = async ({ locals, params, url, depends }) => {
 	depends('app:mail');
 	const sb = locals.supabase;
-	const address = decodeURIComponent(params.address).trim().toLowerCase();
+	// Route params arrive decoded; decoding again would turn one sender's address into another's.
+	const address = params.address.trim().toLowerCase();
 	const includeTrash = url.searchParams.get('trash') === '1';
 	const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
 	const folders = includeTrash ? ['inbox', 'archive', 'spam', 'trash'] : ['inbox', 'archive', 'spam'];
@@ -68,7 +69,7 @@ export const load: PageServerLoad = async ({ locals, params, url, depends }) => 
 export const actions: Actions = {
 	block: async ({ locals, params }) => {
 		if (!locals.user) return fail(401, { message: 'Not signed in' });
-		const sender = decodeURIComponent(params.address).trim().toLowerCase();
+		const sender = params.address.trim().toLowerCase();
 		try {
 			const { error } = await locals.supabase
 				.from('sender_rules')
@@ -82,7 +83,7 @@ export const actions: Actions = {
 	},
 	unblock: async ({ locals, params }) => {
 		if (!locals.user) return fail(401, { message: 'Not signed in' });
-		const sender = decodeURIComponent(params.address).trim().toLowerCase();
+		const sender = params.address.trim().toLowerCase();
 		const { error } = await locals.supabase.from('sender_rules').delete().eq('from_address', sender);
 		if (error) return fail(500, { message: error.message });
 		return { ok: true, message: 'Unblocked. Future mail will arrive normally.' };
