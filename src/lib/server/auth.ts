@@ -3,8 +3,12 @@ import type { Factor, SupabaseClient, User } from '@supabase/supabase-js';
 /** Authenticator assurance level: aal1 is password only, aal2 is password plus a verified second factor. */
 export type Aal = 'aal1' | 'aal2';
 
-/** Only ever redirect to a path on this origin. */
-export const safeNext = (next: string | null) => (next && next.startsWith('/') && !next.startsWith('//') ? next : '/mail/inbox');
+/**
+ * Only ever redirect to a path on this origin. Browsers read "\" as "/" and drop tabs and
+ * newlines, so either can turn a path into another host.
+ */
+export const safeNext = (next: string | null) =>
+	next && next.startsWith('/') && !next.startsWith('//') && !/[\\\u0000-\u001f]/.test(next) ? next : '/mail/inbox';
 
 /**
  * Assurance level of the session's access token.
