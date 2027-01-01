@@ -21,8 +21,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies, url, depends }) 
 		try {
 			items = await listItems(locals.supabase);
 		} catch (e) {
-			// The finance tables haven't been created in this Supabase project yet.
-			if (e instanceof DbError && (e.code === 'PGRST205' || e.code === '42P01')) migrated = false;
+			// The finance tables (or their newest columns) aren't in this Supabase project yet.
+			if (e instanceof DbError && (e.code === 'PGRST205' || e.code === '42P01' || e.code === '42703')) migrated = false;
 			else throw e;
 		}
 	}

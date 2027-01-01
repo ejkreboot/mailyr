@@ -340,6 +340,7 @@ export function demoLedger(today: string): { items: FinanceItem[]; accounts: Fin
 		error: null,
 		history_status: 'complete',
 		needs_accounts: false,
+		needs_consent: false,
 		last_synced_at: `${today}T12:00:00Z`,
 		created_at: `${start}T12:00:00Z`
 	});
@@ -357,24 +358,20 @@ export function demoLedger(today: string): { items: FinanceItem[]; accounts: Fin
 		key: Acct,
 		itemNo: number,
 		name: string,
-		official_name: string | null,
 		mask: string,
 		type: string,
 		subtype: string,
 		current: number,
-		available: number | null,
 		limit: number | null = null
 	): FinanceAccount => ({
 		id: acctId(key),
 		item_id: `demo-item-${itemNo}`,
 		name,
 		original_name: name,
-		official_name,
 		mask,
 		type,
 		subtype,
 		current_balance: current,
-		available_balance: available,
 		credit_limit: limit,
 		currency: 'USD',
 		hidden: false
@@ -383,11 +380,11 @@ export function demoLedger(today: string): { items: FinanceItem[]; accounts: Fin
 	return {
 		items: [item(1, 'Meridian Bank'), item(2, 'Northstar Card')],
 		accounts: [
-			account('checking', 1, 'Everyday Checking', 'Meridian Everyday Checking', '4417', 'depository', 'checking', 4286.17, 4286.17),
-			account('savings', 1, 'High-Yield Savings', 'Meridian High-Yield Savings', '9032', 'depository', 'savings', 21764.52, 21764.52),
-			account('auto', 1, 'Auto Loan', null, '7781', 'loan', 'auto', 11897.34, null),
-			account('brokerage', 1, 'Brokerage', 'Meridian Self-Directed Brokerage', '2206', 'investment', 'brokerage', 48312.88, null),
-			account('card', 2, 'Northstar Rewards', 'Northstar Rewards Signature', '5512', 'credit', 'credit card', owed, cents(12000 - owed), 12000)
+			account('checking', 1, 'Everyday Checking', '4417', 'depository', 'checking', 4286.17),
+			account('savings', 1, 'High-Yield Savings', '9032', 'depository', 'savings', 21764.52),
+			account('auto', 1, 'Auto Loan', '7781', 'loan', 'auto', 11897.34),
+			account('brokerage', 1, 'Brokerage', '2206', 'investment', 'brokerage', 48312.88),
+			account('card', 2, 'Northstar Rewards', '5512', 'credit', 'credit card', owed, 12000)
 		],
 		transactions
 	};

@@ -21,7 +21,7 @@ Built with SvelteKit 3 (Svelte 5), Supabase (Auth + Postgres with RLS) and Verce
 - Mailbox credentials (IMAP passwords, Google refresh tokens) are encrypted with AES-256-GCM (`MAILYR_ENCRYPTION_KEY`) and stored in `mail_account_secrets`. That table has RLS on and no policies, so only the server (service role) can read it.
 - Actions (archive, delete, read, star, spam) are applied at the provider first, then mirrored in the cache.
 - Sync runs on demand: when the app opens and the last sync is older than 5 minutes, from the **Sync now** button, and after sending.
-- Finance data comes from Plaid's `/transactions/sync` (up to two years of history) and is cached in Postgres (`finance_accounts`, `finance_transactions`). Plaid access tokens are encrypted like mailbox credentials and stored in `finance_item_secrets` (RLS on, no policies). It refreshes when a finance page opens and the last update is older than 6 hours, or from the update button. Recurring charges, categories and past balances are computed from the cached transactions on each load; only your decisions (kept / cancelled / hidden charges, merchant categories, hidden accounts) are stored.
+- Finance data comes from Plaid's `/transactions/sync` (up to two years of history) and is cached in Postgres (`finance_accounts`, `finance_transactions`). Plaid access tokens are encrypted like mailbox credentials and stored in `finance_item_secrets` (RLS on, no policies); everything else from Plaid sits in the Supabase database, which Supabase encrypts at rest (AES-256), and nowhere else. Before Plaid Link opens, the account holder agrees to what is read and why (`src/lib/finance/consent.ts`); the wording's version and the time are recorded on the connection, and the server refuses to create a Link token, exchange a public token or sync without it. Only the Transactions product is requested, only the accounts the user chooses are stored, and only the fields the views use. It refreshes when a finance page opens and the last update is older than 6 hours, or from the update button. Recurring charges, categories and past balances are computed from the cached transactions on each load; only your decisions (kept / cancelled / hidden charges, merchant categories, hidden accounts) are stored.
 
 ```
 src/
@@ -100,7 +100,9 @@ Mailyr requests the `gmail.modify` scope (read, label, trash and send). This is 
 
 Create keys at [dashboard.plaid.com](https://dashboard.plaid.com) with the **Transactions** product enabled, set them in `.env`, and apply the finance migration (`supabase db push`). Then open **Finance → Balances** and choose **Connect a bank**. When the institution has more than one account, Mailyr asks which ones to add; only those are synced and stored. The same institution can be connected more than once (two people's logins at one bank): each login is its own connection, and an account both logins can see (a joint account) is marked in the chooser and left unticked the second time, so it isn't counted twice. The choice can be changed later from **Institutions → Choose accounts** on the Balances page (removing an account removes its transactions; adding one pulls its history). Institutions and accounts can be renamed on the Balances page (the pencil beside the name); clearing a name goes back to the bank's own. The first connection imports recent months within seconds and the rest of the two-year history over the next few minutes; the page keeps checking while it is open.
 
-Plaid bills Transactions per connected institution per month in production. Disconnecting an institution in Mailyr ends the connection at Plaid as well.
+Plaid bills Transactions per connected institution per month in production. Disconnecting an institution in Mailyr ends the connection at Plaid as well, and deletes its accounts and transactions here.
+
+A connection made before consent was recorded (before the `finance_consent` migration) is paused: the Finance pages ask its account holder to review and agree, and it updates again once they have.
 
 With a sandbox secret (`PLAID_ENV=sandbox`), Plaid's test institutions accept `user_good` / `pass_good`. In development you can also look at the views with built-in sample data and no bank at all: open `/finance?demo=1` (and `/finance?demo=0` to go back). Sample mode never reads or writes the finance tables.
 
@@ -123,6 +125,17 @@ The project uses `@sveltejs/adapter-vercel` (Node 24, 60s function limit for syn
 - `npm run dev`: dev server
 - `npm run build`: production build
 - `npm run check`: svelte-check / TypeScript
+- `node scripts/check-rls.mjs`: fails if a public table in the migrations ends up without row level security
+- `node scripts/supabase-advisors.mjs`: fails if Supabase's Security Advisor reports an error (needs `SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF`)
+
+## Monitoring
+
+GitHub runs these from `.github/`:
+
+- **Dependabot** (`dependabot.yml`): weekly pull requests for npm packages and GitHub Actions. Dependabot alerts and security updates are separate: they have to be enabled in the repository's Code security settings.
+- **CI** (`workflows/ci.yml`): type check, build and the RLS check on every push and pull request; `npm audit --audit-level=high` on those and every Monday.
+- **CodeQL** (`workflows/codeql.yml`): static analysis of the TypeScript and JavaScript on every push, pull request and Monday. It does not read `.svelte` files.
+- **Supabase advisors** (`workflows/supabase-advisors.yml`): every Monday, the project's Security Advisor. It needs the repository secrets `SUPABASE_ACCESS_TOKEN` (a Supabase access token that can read advisors) and `SUPABASE_PROJECT_REF`; without them it passes without checking anything.
 
 ## Limitations
 

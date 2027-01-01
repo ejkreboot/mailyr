@@ -2,16 +2,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { error } from '@sveltejs/kit';
 import { PLAID_REDIRECT_URI } from '$app/env/private';
+import { CONSENT_VERSION, isCurrentConsent } from '#lib/finance/consent.ts';
 import type { AccountChoice, FinanceItem } from '#lib/finance/types.ts';
 import { decryptJson, encryptJson } from '../crypto.ts';
 import { check } from '../db-error.ts';
 import { adminClient } from '../supabase.ts';
 import { createLinkToken, exchangePublicToken, getAccounts, getInstitutionName, getItem, PlaidError, removeItem } from './plaid.ts';
 
-const ITEM_COLUMNS = 'id, institution_id, institution_name, nickname, status, error, history_status, selected_accounts, last_synced_at, created_at';
+const ITEM_COLUMNS = 'id, institution_id, institution_name, nickname, status, error, history_status, selected_accounts, consented_at, last_synced_at, created_at';
 
 /** A stored item, sync cursor included. Server only. */
-export interface ItemRow extends Omit<FinanceItem, 'needs_accounts' | 'original_name'> {
+export interface ItemRow extends Omit<FinanceItem, 'needs_accounts' | 'needs_consent' | 'original_name'> {
 	/** The institution's own name (the user's name for it is `nickname`). */
 	institution_name: string;
 	nickname: string | null;
@@ -20,14 +21,28 @@ export interface ItemRow extends Omit<FinanceItem, 'needs_accounts' | 'original_
 	sync_cursor: string | null;
 	/** Plaid ids of the accounts the user chose; null means every account. */
 	selected_accounts: string[] | null;
+	/** The consent wording the account holder agreed to, and when; null until they have. */
+	consent_version: string | null;
+	consented_at: string | null;
+}
+
+/** Nothing is asked of Plaid for a connection until its account holder has consented. */
+export function requireConsent(item: Pick<ItemRow, 'consented_at'>) {
+	if (!item.consented_at) error(403, 'Consent is needed before this institution can be used.');
 }
 
 export async function listItems(sb: SupabaseClient): Promise<FinanceItem[]> {
 	const { data, error: err } = await sb.from('finance_items').select(ITEM_COLUMNS).order('created_at');
 	check(err, 'Loading connected institutions');
 	return (data ?? []).map(
-		({ selected_accounts, nickname, ...item }) =>
-			({ ...item, institution_name: nickname || item.institution_name, original_name: item.institution_name, needs_accounts: selected_accounts?.length === 0 }) as FinanceItem
+		({ selected_accounts, nickname, consented_at, ...item }) =>
+			({
+				...item,
+				institution_name: nickname || item.institution_name,
+				original_name: item.institution_name,
+				needs_accounts: selected_accounts?.length === 0,
+				needs_consent: !consented_at
+			}) as FinanceItem
 	);
 }
 
@@ -60,7 +75,10 @@ export async function loadToken(item: Pick<ItemRow, 'id'>): Promise<string> {
 	return decryptJson<{ accessToken: string }>(data.ciphertext).accessToken;
 }
 
-/** A Link token: for a new connection, or with `itemId` to repair an existing one. */
+/**
+ * A Link token: for a new connection, or with `itemId` to repair an existing one.
+ * A new connection needs the account holder's consent first (the route checks it).
+ */
 export async function linkToken(sb: SupabaseClient, userId: string, itemId?: string): Promise<string> {
 	const accessToken = itemId ? await loadToken(await getItemRow(sb, itemId)) : undefined;
 	return createLinkToken({ userId, accessToken, redirectUri: PLAID_REDIRECT_URI });
@@ -74,6 +92,7 @@ const fingerprint = (a: { mask: string | null; name: string; type: string }) => 
  * and which are already in Mailyr through another login at the same institution.
  */
 export async function accountChoices(sb: SupabaseClient, item: ItemRow): Promise<AccountChoice[]> {
+	requireConsent(item);
 	const chosen = item.selected_accounts;
 	const held = new Set<string>();
 	if (item.institution_id) {
@@ -99,11 +118,13 @@ export async function accountChoices(sb: SupabaseClient, item: ItemRow): Promise
 
 /**
  * Finishes Link for a new connection: exchanges the public token and stores the item, with
- * no accounts chosen yet. One institution can be connected several times (two people's
+ * the consent just given and no accounts chosen yet. One institution can be connected several times (two people's
  * logins at the same bank); each login is its own connection, and the account chooser
  * points out accounts that an earlier login already brought in.
  */
-export async function connectItem(sb: SupabaseClient, publicToken: string, institution: { id: string | null; name: string | null }): Promise<ItemRow> {
+export async function connectItem(sb: SupabaseClient, publicToken: string, institution: { id: string | null; name: string | null }, consent: unknown): Promise<ItemRow> {
+	// Before anything is exchanged: without consent there is no connection.
+	if (!isCurrentConsent(consent)) error(400, 'Consent is needed to connect a bank.');
 	const { access_token, item_id } = await exchangePublicToken(publicToken);
 	let institutionId = institution.id;
 	let name = institution.name;
@@ -117,7 +138,14 @@ export async function connectItem(sb: SupabaseClient, publicToken: string, insti
 	try {
 		const { data, error: err } = await sb
 			.from('finance_items')
-			.insert({ plaid_item_id: item_id, institution_id: institutionId, institution_name: name || 'Bank', selected_accounts: [] })
+			.insert({
+				plaid_item_id: item_id,
+				institution_id: institutionId,
+				institution_name: name || 'Bank',
+				selected_accounts: [],
+				consent_version: CONSENT_VERSION,
+				consented_at: new Date().toISOString()
+			})
 			.select('*')
 			.single();
 		check(err, 'Saving institution');
@@ -135,6 +163,20 @@ export async function connectItem(sb: SupabaseClient, publicToken: string, insti
 export async function renameItem(sb: SupabaseClient, itemId: string, name: string | null) {
 	const { error: err } = await sb.from('finance_items').update({ nickname: name }).eq('id', itemId);
 	check(err, 'Renaming institution');
+}
+
+/** Records consent for a connection made before consent was recorded. */
+export async function recordConsent(sb: SupabaseClient, itemId: string, consent: unknown): Promise<ItemRow> {
+	if (!isCurrentConsent(consent)) error(400, 'Consent is needed.');
+	const item = await getItemRow(sb, itemId);
+	const { data, error: err } = await sb
+		.from('finance_items')
+		.update({ consent_version: CONSENT_VERSION, consented_at: new Date().toISOString() })
+		.eq('id', item.id)
+		.select('*')
+		.single();
+	check(err, 'Recording consent');
+	return data as ItemRow;
 }
 
 /** After Link's update mode succeeds, the connection works again. */

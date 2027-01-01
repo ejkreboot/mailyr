@@ -57,18 +57,19 @@ export type LinkOutcome =
 	| { status: 'closed' };
 
 /**
- * Opens Plaid Link. With `itemId` it repairs that connection; `resume` continues the
- * session a bank's OAuth redirect interrupted. Resolves once the server has stored the
+ * Opens Plaid Link. With `itemId` it repairs that connection; otherwise it connects a new
+ * institution, which needs `consent`: the version of the wording the account holder just
+ * agreed to. `resume` continues the session a bank's OAuth redirect interrupted. Resolves once the server has stored the
  * connection (and synced it, unless accounts are still to be chosen), or when the user closes Link.
  */
-export async function openPlaidLink(opts: { itemId?: string; resume?: boolean } = {}): Promise<LinkOutcome> {
-	let session: { token: string; itemId?: string };
+export async function openPlaidLink(opts: { itemId?: string; consent?: string; resume?: boolean } = {}): Promise<LinkOutcome> {
+	let session: { token: string; itemId?: string; consent?: string };
 	if (opts.resume) {
 		const saved = sessionStorage.getItem(SESSION_KEY);
 		if (!saved) throw new Error('This bank sign-in has expired. Start again.');
 		session = JSON.parse(saved);
 	} else {
-		session = { token: (await post('/api/finance/link-token', { itemId: opts.itemId })).token, itemId: opts.itemId };
+		session = { token: (await post('/api/finance/link-token', { itemId: opts.itemId, consent: opts.consent })).token, itemId: opts.itemId, consent: opts.consent };
 		sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
 	}
 	await loadScript();
@@ -89,7 +90,11 @@ export async function openPlaidLink(opts: { itemId?: string; resume?: boolean } 
 						await post('/api/finance/items', { itemId: session.itemId });
 						resolve({ status: 'repaired', institution });
 					} else {
-						const res = await post('/api/finance/items', { publicToken, institution: { id: metadata.institution?.institution_id ?? null, name: institution } });
+						const res = await post('/api/finance/items', {
+							publicToken,
+							institution: { id: metadata.institution?.institution_id ?? null, name: institution },
+							consent: session.consent
+						});
 						resolve({ status: 'connected', institution, choose: typeof res.choose === 'string' ? res.choose : undefined });
 					}
 				} catch (e) {

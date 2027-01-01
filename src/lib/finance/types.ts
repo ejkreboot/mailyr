@@ -17,6 +17,8 @@ export interface FinanceItem {
 	history_status: HistoryStatus;
 	/** Connected, but the user hasn't chosen which accounts to add yet. */
 	needs_accounts: boolean;
+	/** Connected before consent was recorded: nothing is pulled from Plaid until it is given. */
+	needs_consent: boolean;
 	last_synced_at: string | null;
 	created_at: string;
 }
@@ -44,13 +46,11 @@ export interface FinanceAccount {
 	name: string;
 	/** The name the institution reports. */
 	original_name: string;
-	official_name: string | null;
 	mask: string | null;
 	/** Plaid account type: depository, credit, loan, investment, other. */
 	type: string;
 	subtype: string | null;
 	current_balance: number | null;
-	available_balance: number | null;
 	credit_limit: number | null;
 	currency: string;
 	hidden: boolean;

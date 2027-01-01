@@ -4,7 +4,7 @@ import { merchantOf } from '#lib/finance/merchant.ts';
 import type { HistoryStatus } from '#lib/finance/types.ts';
 import { error } from '@sveltejs/kit';
 import { check } from '../db-error.ts';
-import { getItemRow, listItemRows, loadToken, type ItemRow } from './items.ts';
+import { getItemRow, listItemRows, loadToken, requireConsent, type ItemRow } from './items.ts';
 import { getAccounts, PlaidError, syncTransactions, type PlaidAccount, type PlaidTransaction, type TransactionsSyncPage } from './plaid.ts';
 
 const CHUNK = 500;
@@ -39,12 +39,10 @@ function accountRow(item: ItemRow, a: PlaidAccount) {
 		item_id: item.id,
 		plaid_account_id: a.account_id,
 		name: a.name,
-		official_name: a.official_name,
 		mask: a.mask,
 		type: a.type,
 		subtype: a.subtype,
 		current_balance: a.balances.current,
-		available_balance: a.balances.available,
 		credit_limit: a.balances.limit,
 		currency: a.balances.iso_currency_code ?? a.balances.unofficial_currency_code ?? 'USD',
 		updated_at: new Date().toISOString()
@@ -151,8 +149,12 @@ async function runSync(sb: SupabaseClient, item: ItemRow): Promise<FinanceSyncSu
 /** Syncs in progress in this process, by item id. */
 const inFlight = new Map<string, Promise<FinanceSyncSummary>>();
 
-/** Syncs one institution. A sync already running for it is joined rather than duplicated. */
+/**
+ * Syncs one institution. A sync already running for it is joined rather than duplicated.
+ * Refused (403) until the account holder has consented.
+ */
 export function syncItem(sb: SupabaseClient, item: ItemRow): Promise<FinanceSyncSummary> {
+	requireConsent(item);
 	let run = inFlight.get(item.id);
 	if (!run) {
 		run = runSync(sb, item).finally(() => inFlight.delete(item.id));
@@ -161,9 +163,12 @@ export function syncItem(sb: SupabaseClient, item: ItemRow): Promise<FinanceSync
 	return run;
 }
 
-/** Syncs every connected institution (or one). Institutions with no accounts chosen have nothing to sync. */
+/**
+ * Syncs every connected institution (or one). Institutions with no accounts chosen have
+ * nothing to sync; ones still waiting for consent are left alone.
+ */
 export async function syncAllItems(sb: SupabaseClient, itemId?: string): Promise<FinanceSyncSummary[]> {
-	const items = (await listItemRows(sb)).filter((i) => (!itemId || i.id === itemId) && i.selected_accounts?.length !== 0);
+	const items = (await listItemRows(sb)).filter((i) => (!itemId || i.id === itemId) && i.selected_accounts?.length !== 0 && i.consented_at);
 	return Promise.all(items.map((i) => syncItem(sb, i)));
 }
 
@@ -174,6 +179,7 @@ export async function syncAllItems(sb: SupabaseClient, itemId?: string): Promise
  */
 export async function selectAccounts(sb: SupabaseClient, itemId: string, plaidAccountIds: string[]): Promise<FinanceSyncSummary | null> {
 	const item = await getItemRow(sb, itemId);
+	requireConsent(item);
 	// A sync in flight would write accounts by the old choice; let it finish first.
 	await inFlight.get(item.id)?.catch(() => {});
 

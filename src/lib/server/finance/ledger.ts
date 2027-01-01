@@ -15,7 +15,7 @@ import { listItems } from './items.ts';
 
 const DEMO_COOKIE = 'mailyr_finance_demo';
 const PAGE = 1000;
-const ACCOUNT_COLUMNS = 'id, item_id, name, nickname, official_name, mask, type, subtype, current_balance, available_balance, credit_limit, currency, hidden';
+const ACCOUNT_COLUMNS = 'id, item_id, name, nickname, mask, type, subtype, current_balance, credit_limit, currency, hidden';
 const TXN_COLUMNS = 'id, account_id, date, name, merchant, merchant_key, amount, currency, pending, pfc_primary, pfc_detailed, website, channel';
 
 type Context = { locals: App.Locals; cookies: Cookies };
@@ -80,8 +80,8 @@ export async function loadLedger({ locals, cookies }: Context): Promise<Ledger> 
 	try {
 		return await storedLedger(locals.supabase);
 	} catch (e) {
-		// Finance tables not created yet: the layout says so; the views get an empty ledger.
-		if (e instanceof DbError && (e.code === 'PGRST205' || e.code === '42P01'))
+		// Finance tables not created (or not up to date) yet: the layout says so; the views get an empty ledger.
+		if (e instanceof DbError && (e.code === 'PGRST205' || e.code === '42P01' || e.code === '42703'))
 			return { items: [], accounts: [], transactions: [], categoryRules: {}, recurringStates: {}, demo: false };
 		throw e;
 	}

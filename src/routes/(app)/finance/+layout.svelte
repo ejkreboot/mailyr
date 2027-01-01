@@ -4,8 +4,12 @@
 	import { onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import AccountPicker from '#lib/components/finance/AccountPicker.svelte';
+	import ConsentDialog from '#lib/components/finance/ConsentDialog.svelte';
 	import { chooseAccounts } from '#lib/components/finance/account-picker.svelte.ts';
+	import { financeCall } from '#lib/components/finance/api.ts';
+	import { askConsent } from '#lib/components/finance/consent.svelte.ts';
 	import { openPlaidLink } from '#lib/components/finance/plaid-link.ts';
+	import { CONSENT_VERSION } from '#lib/finance/consent.ts';
 	import { longDate, plural } from '#lib/format.ts';
 	import type { LayoutProps } from './$types';
 
@@ -28,9 +32,13 @@
 		page.url.pathname.startsWith('/finance/spending') ? 'Spending' : page.url.pathname.startsWith('/finance/recurring') ? 'Subscriptions' : 'Balances'
 	);
 	const broken = $derived(finance.items.filter((i) => i.status !== 'ok'));
+	/** Connected before consent was recorded; not updated until the account holder agrees. */
+	const unconsented = $derived(finance.items.filter((i) => i.needs_consent));
 	/** Connected, with the choice of accounts still to make. */
-	const unchosen = $derived(finance.items.filter((i) => i.needs_accounts));
-	const importing = $derived(!finance.demo && finance.items.some((i) => i.status === 'ok' && !i.needs_accounts && i.history_status !== 'complete'));
+	const unchosen = $derived(finance.items.filter((i) => i.needs_accounts && !i.needs_consent));
+	/** Connections that update: working, consented to, with accounts chosen. */
+	const live = $derived(finance.items.filter((i) => i.status === 'ok' && !i.needs_accounts && !i.needs_consent));
+	const importing = $derived(!finance.demo && live.some((i) => i.history_status !== 'complete'));
 	const updated = $derived(
 		finance.items
 			.map((i) => i.last_synced_at)
@@ -59,7 +67,9 @@
 		linking = true;
 		notice = null;
 		try {
-			const outcome = await openPlaidLink({ itemId });
+			// A new connection starts with the account holder's consent; a repair already has it.
+			if (!itemId && !(await askConsent())) return;
+			const outcome = await openPlaidLink(itemId ? { itemId } : { consent: CONSENT_VERSION });
 			if (outcome.status === 'closed') return;
 			if (outcome.choose) {
 				// Several accounts: nothing is added until the user picks.
@@ -78,6 +88,18 @@
 		}
 	}
 
+	/** Consent for a connection made before it was recorded; the connection then updates again. */
+	async function review(item: { id: string; institution_name: string; needs_accounts: boolean }) {
+		if (!(await askConsent(item.institution_name))) return;
+		notice = null;
+		try {
+			await financeCall(`items/${item.id}/consent`, { consent: CONSENT_VERSION }, 'PUT');
+			if (item.needs_accounts) chooseAccounts(item.id, item.institution_name, true);
+		} catch (e) {
+			notice = { kind: 'error', text: e instanceof Error ? e.message : 'Could not record consent.' };
+		}
+	}
+
 	/** The account chooser saved (and synced) a choice. */
 	function chosen(outcome: { institution: string; added: number; total: number }) {
 		notice = {
@@ -90,7 +112,7 @@
 	}
 
 	onMount(() => {
-		const stale = finance.items.some((i) => i.status === 'ok' && !i.needs_accounts && (!i.last_synced_at || Date.now() - Date.parse(i.last_synced_at) > STALE_MS || i.history_status !== 'complete'));
+		const stale = live.some((i) => !i.last_synced_at || Date.now() - Date.parse(i.last_synced_at) > STALE_MS || i.history_status !== 'complete');
 		if (stale) sync();
 		return () => clearTimeout(followUp);
 	});
@@ -123,7 +145,7 @@
 	{#if !finance.migrated}
 		<div class="alert alert-warn">
 			<Icon name="database" />
-			<span>The finance tables aren’t in this Supabase project yet. Apply the migration with <span class="mono">supabase db push</span>, then reload.</span>
+			<span>The finance tables in this Supabase project are missing or out of date. Apply the migrations with <span class="mono">supabase db push</span>, then reload.</span>
 		</div>
 	{:else if !finance.enabled && !finance.demo}
 		<div class="alert alert-warn">
@@ -147,6 +169,13 @@
 			{#if item.status === 'login_required'}
 				<button class="btn btn-sm" onclick={() => link(item.id)} disabled={linking}>Reconnect</button>
 			{/if}
+		</div>
+	{/each}
+	{#each unconsented as item (item.id)}
+		<div class="alert alert-warn">
+			<Icon name="verified_user" />
+			<span class="grow">{item.institution_name} is paused until its account holder consents.</span>
+			<button class="btn btn-sm" onclick={() => review(item)}>Review</button>
 		</div>
 	{/each}
 	{#each unchosen as item (item.id)}
@@ -179,6 +208,7 @@
 </div>
 
 <AccountPicker ondone={chosen} />
+<ConsentDialog />
 
 <style>
 	.actions {

@@ -180,8 +180,9 @@
 							{:else}
 								<EditableName name={item.institution_name} original={item.original_name} onsave={(name) => renameItem(item.id, name)} />
 							{/if}
-							<span class="mono sub truncate" class:faint={item.status === 'ok'} class:bad={item.status !== 'ok'}>
-								{#if item.status === 'login_required'}Sign-in needed
+							<span class="mono sub truncate" class:faint={item.status === 'ok' && !item.needs_consent} class:bad={item.status !== 'ok' || item.needs_consent}>
+								{#if item.needs_consent}Consent needed
+								{:else if item.status === 'login_required'}Sign-in needed
 								{:else if item.status === 'error'}Update failed
 								{:else if item.needs_accounts}No accounts added
 								{:else if twin && n}{own.map((a) => (a.mask ? `··${a.mask}` : a.name)).join(' ')}

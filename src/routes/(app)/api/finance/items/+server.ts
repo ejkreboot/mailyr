@@ -14,7 +14,8 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null);
 
 /**
- * POST { publicToken, institution: { id, name } } — finish connecting a new institution.
+ * POST { publicToken, institution: { id, name }, consent } — finish connecting a new institution.
+ *   `consent` is the version of the wording the account holder agreed to (CONSENT_VERSION).
  *   With one account it is added and synced. With several (or one that another login at
  *   the same institution already brought in), nothing is added yet: the response is
  *   { choose: itemId } and the user picks (PUT …/items/[id]/accounts).
@@ -26,7 +27,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		let item;
 		if (typeof data.publicToken === 'string') {
 			const institution = (data.institution ?? {}) as Record<string, unknown>;
-			item = await connectItem(locals.supabase, data.publicToken, { id: text(institution.id), name: text(institution.name) });
+			item = await connectItem(locals.supabase, data.publicToken, { id: text(institution.id), name: text(institution.name) }, data.consent);
 			const accounts = await accountChoices(locals.supabase, item);
 			if (accounts.length !== 1 || accounts[0].duplicate) return json({ choose: item.id });
 			return json({ result: await selectAccounts(locals.supabase, item.id, [accounts[0].id]) });
