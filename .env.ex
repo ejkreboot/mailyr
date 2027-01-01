@@ -4,6 +4,9 @@
 PUBLIC_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
 PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_PROJECT_REF=
+# Read only token for advisors_read
+SUPABASE_ACCESS_TOKEN=
 
 # 32 random bytes, base64. Generate with: openssl rand -base64 32
 # Encrypts stored mailbox passwords / OAuth tokens. Changing it orphans existing connections.
