@@ -1,11 +1,11 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { safeNext, secondFactorPath } from '#lib/server/auth.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-const safeNext = (next: string | null) => (next && next.startsWith('/') && !next.startsWith('//') ? next : '/mail/inbox');
-
 export const load: PageServerLoad = ({ locals, url }) => {
-	if (locals.user) redirect(303, safeNext(url.searchParams.get('next')));
-	return { next: safeNext(url.searchParams.get('next')) };
+	const next = safeNext(url.searchParams.get('next'));
+	if (locals.user) redirect(303, locals.aal === 'aal2' ? next : secondFactorPath(locals.user, next));
+	return { next };
 };
 
 export const actions: Actions = {
@@ -15,9 +15,10 @@ export const actions: Actions = {
 		const password = String(form.get('password') ?? '');
 		if (!email || !password) return fail(400, { email, mode: 'signin', message: 'Email and password are required.' });
 
-		const { error } = await locals.supabase.auth.signInWithPassword({ email, password });
+		const { data, error } = await locals.supabase.auth.signInWithPassword({ email, password });
 		if (error) return fail(400, { email, mode: 'signin', message: error.message });
-		redirect(303, safeNext(url.searchParams.get('next')));
+		// The password alone opens nothing: go on to the second factor.
+		redirect(303, secondFactorPath(data.user, safeNext(url.searchParams.get('next'))));
 	},
 
 	signup: async ({ request, locals, url }) => {
@@ -33,7 +34,7 @@ export const actions: Actions = {
 			options: { emailRedirectTo: `${url.origin}/auth/callback` }
 		});
 		if (error) return fail(400, { email, mode: 'signup', message: error.message });
-		if (data.session) redirect(303, '/accounts');
+		if (data.session) redirect(303, secondFactorPath(data.user, '/accounts'));
 		return { email, mode: 'signup', confirm: true };
 	}
 };

@@ -64,6 +64,8 @@ You can also paste `supabase/migrations/20261206000000_init.sql` into the SQL ed
 
 Under **Authentication → URL Configuration**, set the Site URL to your app origin and add `<origin>/auth/callback` to the redirect URLs, so email confirmation links work.
 
+Sign-in takes a password and a code from an authenticator app (TOTP, on by default under **Authentication → Multi-Factor**). A first sign-in walks through scanning the QR code; nothing in the app opens until a code is verified. More authenticators can be added under **Accounts → Two-step sign-in**; keep a second one as the fallback for a lost phone, since there are no recovery codes. The `require_mfa` migration enforces the same rule in the database, so apply it only after this version of the app is deployed.
+
 ### 2. Environment
 
 Copy `.env.ex` to `.env` and fill it in:

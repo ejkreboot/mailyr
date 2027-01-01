@@ -7,6 +7,10 @@ declare global {
 			supabase: SupabaseClient;
 			/** Verified user (via auth.getUser), or null. */
 			user: User | null;
+			/** Assurance level of the session: aal2 once a second factor is verified. Null when signed out. */
+			aal: 'aal1' | 'aal2' | null;
+			/** Authenticator enrollment in progress, carried from a rejected code back to the setup page. */
+			enrollment?: { factorId: string; qr: string; secret: string };
 		}
 		interface PageData {
 			user?: { id: string; email: string | null } | null;

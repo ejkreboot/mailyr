@@ -15,10 +15,10 @@
  *  Layout     .stack .row .spread .grow .muted .mono .display .eyebrow .sr-only
  *  Surfaces   .panel .panel-header .card .divider
  *  Buttons    .btn .btn-primary .btn-danger .btn-ghost .btn-sm .icon-btn
- *  Forms      .field (wraps label + .input/.select/.textarea) .hint .checkbox
+ *  Forms      .field (wraps label + .input/.select/.textarea) .input-code .hint .checkbox
  *  Data       .badge .badge-accent .badge-ok .badge-warn .badge-danger .count
  *             .list .list-item (.unread .selected) .table
- *  Feedback   .alert .alert-error .alert-ok .empty-state .spinner .hal (HAL eye)
+ *  Feedback   .alert .alert-error .alert-ok .empty-state .spinner .hal (HAL eye) .qr
  *  Figures    .stat-grid .stat .stat-value .stat-note .figure .delta .meter
  *  Charts     .chart .chart-tip .chart-key .legend (marks use --chart / --chart-muted)
  *  Page       .page .page-header .page-title .toolbar
@@ -90,6 +90,9 @@
 	--chart-soft: rgb(51 140 237 / 0.12);
 	--chart-muted: #4a5266;
 	--chart-grid: #1a1f2a;
+
+	/* Printed matter: stays white in both schemes so a QR code scans */
+	--paper: #ffffff;
 
 	--shadow: 0 10px 40px rgb(0 0 0 / 0.45);
 	--transition: 140ms cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -512,6 +515,12 @@ a.card:hover,
 .textarea::placeholder {
 	color: var(--text-faint);
 }
+.input-code {
+	font-family: var(--font-mono);
+	font-size: var(--text-lg);
+	letter-spacing: 0.4em;
+	text-align: center;
+}
 .hint {
 	font-size: var(--text-xs);
 	color: var(--text-faint);
@@ -665,6 +674,13 @@ a.card:hover,
 .empty-state .icon {
 	font-size: 2.5rem;
 	color: var(--text-faint);
+}
+
+.qr {
+	display: block;
+	padding: var(--space-3);
+	background: var(--paper);
+	border-radius: var(--radius);
 }
 
 .spinner {

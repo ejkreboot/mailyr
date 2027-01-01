@@ -18,6 +18,11 @@ export function longDate(iso: string | Date): string {
 	return long.format(new Date(iso));
 }
 
+/** Date without a time: "Mar 4, 2024". */
+export function fullDate(iso: string | Date): string {
+	return full.format(new Date(iso));
+}
+
 export function senderLabel(name: string | null | undefined, address: string): string {
 	return name?.trim() || address || '(unknown sender)';
 }

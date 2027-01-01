@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import Icon from '#lib/components/Icon.svelte';
-	import { longDate, plural } from '#lib/format.ts';
+	import { fullDate, longDate, plural } from '#lib/format.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -89,6 +89,36 @@
 				{/each}
 			</ul>
 		{/if}
+	</section>
+
+	<section class="panel">
+		<div class="panel-header">
+			<h2>Two-step sign-in</h2>
+			<a class="btn btn-sm" href="/login/setup?next=/accounts"><Icon name="add" /> Add authenticator</a>
+		</div>
+		<ul class="list">
+			{#each data.authenticators as f (f.id)}
+				<li class="list-item">
+					<Icon name="phonelink_lock" />
+					<div class="grow stack" style="gap: 2px">
+						<span>Authenticator app</span>
+						<span class="muted mono">Added {fullDate(f.added)}</span>
+					</div>
+					{#if data.authenticators.length > 1}
+						<form
+							method="POST"
+							action="?/removeAuthenticator"
+							use:enhance={({ cancel }) => {
+								if (!confirm('Remove this authenticator? Its codes will stop working for sign-in.')) cancel();
+							}}
+						>
+							<input type="hidden" name="id" value={f.id} />
+							<button class="icon-btn" title="Remove"><Icon name="delete" /></button>
+						</form>
+					{/if}
+				</li>
+			{/each}
+		</ul>
 	</section>
 
 	<section class="stack">
