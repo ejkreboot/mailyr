@@ -29,7 +29,10 @@ const textOrNull = (value: string | null | undefined): string | null => (value =
  * A From header can put any of these inside the brackets.
  */
 const ADDRESS_NOISE = /[\s"\\,()<>\u0000-\u001f\u007f]/g;
-const plainAddress = (value: string | null | undefined): string => text(value ?? '').replace(ADDRESS_NOISE, '');
+/** Real addresses are at most 254 characters; the sender index can't hold a few thousand. */
+const MAX_ADDRESS = 320;
+const plainAddress = (value: string | null | undefined): string =>
+	text(value ?? '').replace(ADDRESS_NOISE, '').slice(0, MAX_ADDRESS).toWellFormed();
 const cleanAddress = (value: string | null | undefined): string => plainAddress(value).toLowerCase();
 const isCleanAddress = (value: string): boolean => value !== '' && value === cleanAddress(value);
 
@@ -67,8 +70,11 @@ function toRow(account: MailAccount, m: ProviderMessageHeader) {
 	};
 }
 
-/** Postgres rejected the row's contents (classes 22 and 23), as opposed to the database being unreachable. */
-const isDataError = (error: { code?: string } | null): boolean => /^2[23]/.test(error?.code ?? '');
+/**
+ * Postgres rejected the row's contents (classes 22 and 23, or 54 for a value too big to index),
+ * as opposed to the database being unreachable.
+ */
+const isDataError = (error: { code?: string } | null): boolean => /^(22|23|54)/.test(error?.code ?? '');
 
 /**
  * Stores message rows. A row Postgres won't take is left out, so that one malformed message
