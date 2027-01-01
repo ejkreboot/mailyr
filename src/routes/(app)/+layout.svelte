@@ -3,6 +3,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import { SYSTEMS } from '#lib/systems.ts';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -66,7 +67,10 @@
 
 		<nav class="stack nav">
 			<div>
-				<div class="eyebrow section">Unified</div>
+				<h2 class="system section">
+					<span class="code display">{SYSTEMS.com.code}</span>
+					<span class="eyebrow">{SYSTEMS.com.name}</span>
+				</h2>
 				{#each folders as f}
 					<a class="nav-item" class:active={isFolder(f.id)} href="/mail/{f.id}">
 						<Icon name={f.icon} />
@@ -97,7 +101,21 @@
 			{/if}
 
 			<div>
-				<div class="eyebrow section">Schedule</div>
+				<h2 class="system section">
+					<span class="code display">{SYSTEMS.snd.code}</span>
+					<span class="eyebrow">{SYSTEMS.snd.name}</span>
+				</h2>
+				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
+					<Icon name="group" />
+					<span class="grow">Senders</span>
+				</a>
+			</div>
+
+			<div>
+				<h2 class="system section">
+					<span class="code display">{SYSTEMS.cal.code}</span>
+					<span class="eyebrow">{SYSTEMS.cal.name}</span>
+				</h2>
 				<a class="nav-item" class:active={page.url.pathname.startsWith('/calendar')} href="/calendar">
 					<Icon name="calendar_month" />
 					<span class="grow">Calendar</span>
@@ -105,7 +123,10 @@
 			</div>
 
 			<div>
-				<div class="eyebrow section">Finance</div>
+				<h2 class="system section">
+					<span class="code display">{SYSTEMS.fin.code}</span>
+					<span class="eyebrow">{SYSTEMS.fin.name}</span>
+				</h2>
 				<a class="nav-item" class:active={page.url.pathname === '/finance'} href="/finance">
 					<Icon name="account_balance_wallet" />
 					<span class="grow">Balances</span>
@@ -117,14 +138,6 @@
 				<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/recurring')} href="/finance/recurring">
 					<Icon name="autorenew" />
 					<span class="grow">Subscriptions</span>
-				</a>
-			</div>
-
-			<div>
-				<div class="eyebrow section">Junk control</div>
-				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
-					<Icon name="group" />
-					<span class="grow">Senders</span>
 				</a>
 			</div>
 		</nav>
@@ -190,6 +203,16 @@
 	}
 	.section {
 		padding: 0 var(--space-3) var(--space-2);
+	}
+	.system {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+		margin-bottom: var(--space-2);
+		border-bottom: 1px solid var(--border);
+	}
+	.code {
+		font-size: var(--text-sm);
 	}
 	.nav-item {
 		display: flex;
