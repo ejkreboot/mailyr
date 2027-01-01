@@ -5,6 +5,7 @@
 	import InviteCard from '#lib/components/mail/InviteCard.svelte';
 	import { formatBytes, hasRemoteImages } from '#lib/components/mail/email.ts';
 	import { actOnMessages } from '#lib/api.ts';
+	import { unsubscribeSender } from '#lib/components/senders/unsubscribe-client.ts';
 	import { formatAddresses, longDate, senderLabel } from '#lib/format.ts';
 	import type { MessageAction } from '#lib/types.ts';
 	import type { PageProps } from './$types';
@@ -19,7 +20,7 @@
 	let allowRemote = $state(false);
 	const isStarred = $derived(starred ?? m.is_starred);
 
-	type UnsubResult = { status: 'success' | 'manual' | 'failed' | 'pending'; method?: string; url?: string; message?: string };
+	type UnsubResult = { status: 'success' | 'manual' | 'failed' | 'pending'; method?: string | null; url?: string; message?: string };
 	let unsub = $state<UnsubResult | null>(null);
 	let unsubBusy = $state(false);
 
@@ -51,15 +52,10 @@
 		unsubBusy = true;
 		error = null;
 		try {
-			const res = await fetch('/api/unsubscribe', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ sender: m.from_address })
-			});
-			const body = await res.json().catch(() => ({}));
-			if (!res.ok) throw new Error(body?.message ?? `Unsubscribe failed (${res.status})`);
-			unsub = body as UnsubResult;
-			if (unsub.status === 'manual' && unsub.url) window.open(unsub.url, '_blank', 'noopener,noreferrer');
+			// This message's own header is used, not whichever message from the address is newest.
+			const result = await unsubscribeSender(m.from_address, { messageId: m.id, refresh: false });
+			unsub = result;
+			if (result.status === 'manual' && result.url) window.open(result.url, '_blank', 'noopener,noreferrer');
 		} catch (e) {
 			unsub = { status: 'failed', message: e instanceof Error ? e.message : 'Unsubscribe failed' };
 		} finally {

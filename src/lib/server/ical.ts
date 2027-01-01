@@ -3,6 +3,7 @@
 import ICAL from 'ical.js';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { runInNewContext } from 'node:vm';
 
 export interface ParsedEvent {
 	external_id: string; // `${UID}|${occurrence start as UTC ISO}`
@@ -382,7 +383,41 @@ function recurrenceInstant(comp: ICAL.Component): number | null {
 	return instant(t, tzidOf(comp, 'recurrence-id') ?? tzidOf(comp, 'dtstart'));
 }
 
-export function parseFeed(ics: string, { window, windowSingles = true }: ParseOptions): ParsedFeed {
+/** Longest the parser may hold the server's one thread. Real feeds at the size limit take a fraction of this. */
+const PARSE_LIMIT_MS = 2000;
+
+/**
+ * Runs synchronous code and stops it when the time is up. ical.js expands recurrence rules in
+ * loops of its own: a rule that can never match (a daily event on February 30th) spins forever
+ * inside one call, where no step counter of ours is reached. Node's vm timeout is the one thing
+ * that can interrupt such a call without a second thread.
+ */
+function withDeadline<T>(ms: number, run: () => T): T {
+	let outcome: { value: T } | { error: unknown } | undefined;
+	const attempt = () => {
+		try {
+			outcome = { value: run() };
+		} catch (error) {
+			outcome = { error };
+		}
+	};
+	try {
+		runInNewContext('attempt()', { attempt }, { timeout: ms });
+	} catch (error) {
+		if ((error as { code?: string })?.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw error;
+		throw new Error('The calendar data took too long to read');
+	}
+	if (!outcome) throw new Error('The calendar data could not be read');
+	if ('error' in outcome) throw outcome.error;
+	return outcome.value;
+}
+
+/** Reads iCal text into events. Calendar text comes from strangers (feeds, mail): see withDeadline. */
+export function parseFeed(ics: string, options: ParseOptions): ParsedFeed {
+	return withDeadline(PARSE_LIMIT_MS, () => readFeed(ics, options));
+}
+
+function readFeed(ics: string, { window, windowSingles = true }: ParseOptions): ParsedFeed {
 	let root: ICAL.Component;
 	try {
 		root = new ICAL.Component(ICAL.parse(ics.replace(/^﻿/, '')));
@@ -420,7 +455,8 @@ export function parseFeed(ics: string, { window, windowSingles = true }: ParseOp
 	}
 
 	const out: ParsedEvent[] = [];
-	const seen = new Set<string>();
+	// How many events share each id so far: repeats get a #n suffix.
+	const seen = new Map<string, number>();
 	const series = new Set<string>();
 	const removed: ParsedFeed['removed'] = [];
 
@@ -429,9 +465,10 @@ export function parseFeed(ics: string, { window, windowSingles = true }: ParseOp
 		// Overlap with [from, to); zero-length events count when they start inside.
 		if (windowed && (end > start ? !(end > from && start < to) : !(start >= from && start < to))) return;
 		const startIso = new Date(start).toISOString();
-		let id = `${uid || 'no-uid'}|${startIso}`;
-		for (let n = 2; seen.has(id); n++) id = `${uid || 'no-uid'}|${startIso}#${n}`;
-		seen.add(id);
+		const key = `${uid || 'no-uid'}|${startIso}`;
+		const nth = (seen.get(key) ?? 0) + 1;
+		seen.set(key, nth);
+		const id = nth === 1 ? key : `${key}#${nth}`;
 		const loc = clip(textProp(src, 'location'), 500);
 		const desc = clip(textProp(src, 'description'), 20000);
 		out.push({

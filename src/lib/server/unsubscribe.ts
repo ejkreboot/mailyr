@@ -6,10 +6,20 @@ import type { MessageRow, UnsubscribeMethod, UnsubscribeStatus } from '#lib/type
 import { sendMessage } from './mail.ts';
 
 export interface UnsubscribeResult {
-	status: UnsubscribeStatus;
+	/** 'confirm': nothing was done yet; unsubscribing would send an email to `target`, which the user has to agree to. */
+	status: UnsubscribeStatus | 'confirm';
 	method: UnsubscribeMethod | null;
 	url?: string;
+	/** With 'confirm': the address the unsubscribe email would go to. */
+	target?: string;
 	message?: string;
+}
+
+export interface UnsubscribeOptions {
+	/** Use this message's header (the one the user is looking at) rather than the sender's latest. */
+	messageId?: string;
+	/** The address the user agreed to email. An unsubscribe email is sent only to this address. */
+	mailto?: string;
 }
 
 export interface ParsedListUnsubscribe {
@@ -37,7 +47,19 @@ export function hasOneClick(post: string | null | undefined): boolean {
 	return !!post && /list-unsubscribe\s*=\s*one-click/i.test(post);
 }
 
-/** mailto:addr?subject=..&body=.. -> parts. */
+/** One plain address: no display name, list, quoting or comment can ride along. */
+const MAILTO_ADDRESS = /^[^\s@<>,;:"()\\]+@[^\s@<>,;:"()\\]+\.[^\s@<>,;:"()\\]+$/;
+/** A bare token, as lists put in the subject or body to say which subscription to end. */
+const MAILTO_TOKEN = /^[A-Za-z0-9._~:=+\/@-]{1,200}$/;
+
+/**
+ * What to send for a mailto unsubscribe link, or null if the link is unusable.
+ *
+ * The link is written by whoever sent the message, and the email goes out from the user's own
+ * mailbox, so the sender gets no say in its wording: a subject or body is kept only when it is
+ * a single token, and is otherwise the plain word. (A "subject=I quit&body=…" link addressed to
+ * someone's employer would otherwise be sent as written.)
+ */
 export function parseMailto(uri: string): { address: string; subject: string; body: string } | null {
 	const m = uri.match(/^mailto:([^?]*)(?:\?(.*))?$/i);
 	if (!m) return null;
@@ -47,7 +69,7 @@ export function parseMailto(uri: string): { address: string; subject: string; bo
 	} catch {
 		return null;
 	}
-	if (!address || !address.includes('@')) return null;
+	if (address.length > 254 || !MAILTO_ADDRESS.test(address)) return null;
 	let subject = '';
 	let body = '';
 	for (const pair of (m[2] ?? '').split('&')) {
@@ -56,14 +78,15 @@ export function parseMailto(uri: string): { address: string; subject: string; bo
 		const key = pair.slice(0, i).toLowerCase();
 		let value: string;
 		try {
-			value = decodeURIComponent(pair.slice(i + 1).replace(/\+/g, ' '));
+			value = decodeURIComponent(pair.slice(i + 1).replace(/\+/g, ' ')).trim();
 		} catch {
 			continue;
 		}
 		if (key === 'subject') subject = value;
 		else if (key === 'body') body = value;
 	}
-	return { address, subject: subject || 'unsubscribe', body: body || 'unsubscribe' };
+	const token = (value: string) => (MAILTO_TOKEN.test(value) ? value : 'unsubscribe');
+	return { address, subject: token(subject), body: token(body) };
 }
 
 // ── SSRF protection ────────────────────────────────────────────────
@@ -215,32 +238,44 @@ async function record(
 	});
 }
 
+/**
+ * Unsubscribes from a sender using the List-Unsubscribe header of one of their messages.
+ *
+ * Anyone can send mail that claims to be from a sender and carries its own header, so which
+ * message is used matters. From a message view it is that message (`messageId`). Otherwise it
+ * is the sender's latest in the inbox or archive: mail in spam or trash is left out, and so is
+ * anything dated in the future, which would otherwise stay "latest" for good.
+ */
 export async function unsubscribe(
 	supabase: SupabaseClient,
 	userId: string,
-	fromAddress: string
+	fromAddress: string,
+	options: UnsubscribeOptions = {}
 ): Promise<UnsubscribeResult> {
 	const sender = fromAddress.trim().toLowerCase();
-	const { data, error: qerr } = await supabase
-		.from('messages')
-		.select('*')
-		.eq('from_address', sender)
-		.not('list_unsubscribe', 'is', null)
-		.order('sent_at', { ascending: false })
-		.limit(1)
-		.maybeSingle();
+	let query = supabase.from('messages').select('*').eq('from_address', sender).not('list_unsubscribe', 'is', null);
+	query = options.messageId
+		? query.eq('id', options.messageId)
+		: query.in('folder', ['inbox', 'archive']).lte('sent_at', new Date().toISOString());
+	const { data, error: qerr } = await query.order('sent_at', { ascending: false }).limit(1).maybeSingle();
 	if (qerr) return { status: 'failed', method: null, message: qerr.message };
 	const message = data as MessageRow | null;
 	if (!message?.list_unsubscribe) {
-		return { status: 'failed', method: null, message: 'No unsubscribe information found in messages from this sender.' };
+		return {
+			status: 'failed',
+			method: null,
+			message: options.messageId
+				? 'This message has no unsubscribe information.'
+				: 'No unsubscribe information in inbox or archived mail from this sender. To use a message in spam or trash, open it and unsubscribe from there.'
+		};
 	}
 
 	const parsed = parseListUnsubscribe(message.list_unsubscribe);
 	const httpsUrl = parsed.http.find((u) => /^https:/i.test(u));
 	const errors: string[] = [];
 
-	// 1. RFC 8058 one-click
-	if (httpsUrl && hasOneClick(message.list_unsubscribe_post)) {
+	// 1. RFC 8058 one-click (already tried, and failed, if the user is back having agreed to an email)
+	if (httpsUrl && hasOneClick(message.list_unsubscribe_post) && !options.mailto) {
 		try {
 			await oneClickPost(httpsUrl);
 			await record(supabase, userId, sender, message.account_id, 'one-click', httpsUrl, 'success');
@@ -256,6 +291,11 @@ export async function unsubscribe(
 	for (const uri of parsed.mailto) {
 		const mt = parseMailto(uri);
 		if (!mt) continue;
+		// The email goes from the user's mailbox to an address the sender chose: the user sees
+		// that address and agrees before anything is sent, and it is sent nowhere else.
+		if (options.mailto?.trim().toLowerCase() !== mt.address.toLowerCase()) {
+			return { status: 'confirm', method: 'mailto', target: mt.address };
+		}
 		try {
 			await sendMessage(supabase, message.account_id, {
 				to: [{ address: mt.address }],

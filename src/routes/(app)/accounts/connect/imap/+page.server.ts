@@ -1,6 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { saveAccount } from '#lib/server/accounts.ts';
+import { BlockedHostError, IMAP_PORTS, SMTP_PORTS } from '#lib/server/net.ts';
 import { createImapProvider } from '#lib/server/providers/imap.ts';
+import { MailError } from '#lib/server/providers/imap/helpers.ts';
 import type { ImapCredentials } from '#lib/server/providers/types.ts';
 import { getPreset, guessPreset } from '#lib/imap-presets.ts';
 import type { Actions } from './$types';
@@ -52,8 +54,8 @@ export const actions: Actions = {
 		if (!password) return bad('Enter your password.');
 		if (!imap.host) return bad('Enter the IMAP server host under advanced settings.');
 		if (!smtp.host) return bad('Enter the SMTP server host under advanced settings.');
-		for (const [label, p] of [['IMAP', imap.port], ['SMTP', smtp.port]] as const) {
-			if (!Number.isInteger(p) || p < 1 || p > 65535) return bad(`Enter a valid ${label} port (1-65535).`);
+		for (const [label, port, allowed] of [['IMAP', imap.port, IMAP_PORTS], ['SMTP', smtp.port, SMTP_PORTS]] as const) {
+			if (!allowed.includes(port)) return bad(`The ${label} port must be one of ${allowed.join(', ')}.`);
 		}
 
 		const credentials: ImapCredentials = {
@@ -70,7 +72,8 @@ export const actions: Actions = {
 		try {
 			await provider.testConnection();
 		} catch (err) {
-			return bad(err instanceof Error ? err.message : 'Could not connect to the mail server.');
+			const known = err instanceof MailError || err instanceof BlockedHostError;
+			return bad(known ? err.message : 'Could not connect to the mail server.');
 		} finally {
 			await provider.close();
 		}

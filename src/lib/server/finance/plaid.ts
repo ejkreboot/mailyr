@@ -122,6 +122,13 @@ export function syncTransactions(accessToken: string, cursor: string | null): Pr
 	});
 }
 
+/**
+ * Whether a token was issued by the Plaid environment these keys belong to. A production token
+ * asked about with sandbox keys is "invalid" there, which says nothing about whether it is live.
+ */
+export const tokenMatchesEnv = (accessToken: string): boolean =>
+	accessToken.startsWith(`access-${PLAID_ENV === 'sandbox' ? 'sandbox' : 'production'}-`);
+
 /** Ends the connection at Plaid (and its billing). */
 export function removeItem(accessToken: string) {
 	return plaid<unknown>('/item/remove', { access_token: accessToken });

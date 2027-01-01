@@ -1,5 +1,6 @@
 // Pure helpers for the IMAP adapter (no network, unit-testable).
 import type { Address, Folder } from '#lib/types.ts';
+import { BlockedHostError } from '../../net.ts';
 
 // ── Message ids ───────────────────────────────────────────────────
 
@@ -251,40 +252,50 @@ export function toAddresses(list: { name?: string; address?: string }[] | undefi
 
 // ── Errors ────────────────────────────────────────────────────────
 
-interface ErrLike {
-	code?: string;
-	message?: string;
-	response?: string;
-	responseText?: string;
-	authenticationFailed?: boolean;
-	serverResponseCode?: string;
+/** An error whose message was written by us and is safe to show to the user. */
+export class MailError extends Error {
+	name = 'MailError';
 }
 
-/** Turns IMAP/SMTP/network errors into a message fit for the connect form. */
-export function friendlyError(err: unknown, side: 'IMAP' | 'SMTP'): Error {
-	const e = (err ?? {}) as ErrLike;
-	const code = e.code ?? '';
-	const msg = e.message ?? String(err);
-	const detail = (e.responseText || e.response || '').toString().trim();
-	const tail = detail ? ` Server said: ${detail.slice(0, 200)}` : '';
+interface ErrLike {
+	code?: string;
+	originalCode?: string;
+	response?: unknown;
+	responseText?: unknown;
+	authenticationFailed?: boolean;
+}
 
-	if (e.authenticationFailed || code === 'EAUTH' || e.serverResponseCode === 'AUTHENTICATIONFAILED' || /auth(entication)? (failed|error)|invalid credentials|login failed|AUTHENTICATIONFAILED/i.test(msg)) {
-		return new Error(`${side} authentication failed. Check the username and password; many providers require an app password.${tail}`);
+const CERTIFICATE_CODE = /^(ERR_TLS_CERT|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(VERIFY|GET_ISSUER))/;
+const MAX_SERVER_TEXT = 160;
+
+/**
+ * Turns IMAP/SMTP/network errors into a message fit to show and store. The remote server's own
+ * words are only repeated for a failed sign-in, and everything that goes wrong before that gets
+ * one message, so the connect form cannot be used to probe ports or read service banners.
+ *
+ * `phase` is 'request' for a command on a connection that is already signed in.
+ */
+export function friendlyError(err: unknown, side: 'IMAP' | 'SMTP', phase: 'connect' | 'request' = 'connect'): Error {
+	if (err instanceof MailError || err instanceof BlockedHostError) return err;
+	const e = (err ?? {}) as ErrLike;
+
+	// Set by imapflow / nodemailer themselves, never inferred from text the server sent.
+	if (e.authenticationFailed || e.code === 'EAUTH') {
+		const raw = [e.responseText, e.response].find((v): v is string => typeof v === 'string') ?? '';
+		const detail = raw
+			.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+			.trim()
+			.slice(0, MAX_SERVER_TEXT);
+		const tail = detail ? ` Server said: ${detail}` : '';
+		return new MailError(`${side} authentication failed. Check the username and password; many providers require an app password.${tail}`);
 	}
-	if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EDNS') {
-		return new Error(`Could not find the ${side} server. Check the host name.`);
+	// nodemailer overwrites `code` with its own and keeps Node's in `originalCode`.
+	if ([e.originalCode, e.code].some((c) => typeof c === 'string' && CERTIFICATE_CODE.test(c))) {
+		return new MailError(`The ${side} server’s security certificate couldn’t be verified. Check the host name.`);
 	}
-	if (code === 'ECONNREFUSED') {
-		return new Error(`The ${side} server refused the connection. Check the port and security setting.`);
+	if (e.code === 'EENVELOPE' || e.code === 'EMESSAGE') {
+		return new MailError(`The ${side} server rejected the message. Check the recipient addresses and message size.`);
 	}
-	if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT' || /timed? ?out/i.test(msg)) {
-		return new Error(`The ${side} server did not respond in time. Check the host, port and security setting.`);
-	}
-	if (/^(ERR_TLS|CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_SSL)/.test(code) || /certificate|tls|ssl|wrong version number|handshake/i.test(msg)) {
-		return new Error(`Secure connection to the ${side} server failed (${code || 'TLS error'}). Check the security setting (SSL/TLS vs STARTTLS) and port.`);
-	}
-	if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ESOCKET' || code === 'ECONNECTION' || code === 'NoConnection') {
-		return new Error(`The ${side} connection was dropped. Check the port and security setting.${tail}`);
-	}
-	return new Error(`${side} error: ${(detail || msg).slice(0, 240)}`);
+	if (phase === 'request') return new MailError(`The ${side} server couldn’t complete the request.`);
+	return new MailError(`Couldn’t connect to the ${side} server. Check the host, port and security setting.`);
 }

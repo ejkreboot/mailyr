@@ -1,10 +1,12 @@
 // IMAP/SMTP adapter: imapflow for reading, nodemailer for sending, mailparser for bodies.
+import { isIP } from 'node:net';
 import { ImapFlow, type FetchMessageObject } from 'imapflow';
 import nodemailer from 'nodemailer';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { simpleParser } from 'mailparser';
 import { calendarRank, isInlineCalendar, MAX_CALENDAR_BYTES } from './calendar-part.ts';
 import type { Folder } from '#lib/types.ts';
+import { BlockedHostError, IMAP_PORTS, resolvePublicHost, SMTP_PORTS } from '../net.ts';
 import type {
 	ImapCredentials,
 	MailProvider,
@@ -21,6 +23,7 @@ import {
 	friendlyError,
 	hasAttachments,
 	makeId,
+	MailError,
 	makeSnippet,
 	parseHeaders,
 	parseId,
@@ -46,14 +49,28 @@ interface FolderState {
 }
 type SyncState = Record<string, FolderState>;
 
+/**
+ * Checks a server's port and address, and says how to dial it: connect to `host` (the checked
+ * IP address) while `servername` keeps SNI and certificate checks on the name the user gave.
+ */
+async function pinned(server: { host: string; port: number }, side: 'IMAP' | 'SMTP') {
+	const allowed = side === 'IMAP' ? IMAP_PORTS : SMTP_PORTS;
+	if (!allowed.includes(server.port)) throw new BlockedHostError(`That ${side} port isn’t allowed. Use ${allowed.join(', ')}.`);
+	const { address } = await resolvePublicHost(server.host);
+	const name = server.host.trim();
+	return { host: address, servername: isIP(name) ? undefined : name.replace(/\.$/, '') };
+}
+
 export function createImapProvider(credentials: ImapCredentials, ctx: ProviderContext): MailProvider {
 	const { imap, smtp } = credentials;
 	let client: ImapFlow | null = null;
 	let folderMap: Partial<Record<Folder, string>> | null = null;
 
-	function newClient(): ImapFlow {
+	async function newClient(): Promise<ImapFlow> {
+		const target = await pinned(imap, 'IMAP');
 		const c = new ImapFlow({
-			host: imap.host,
+			host: target.host,
+			servername: target.servername,
 			port: imap.port,
 			secure: imap.secure,
 			doSTARTTLS: imap.secure ? undefined : true,
@@ -73,8 +90,9 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 
 	async function connect(): Promise<ImapFlow> {
 		if (client?.usable) return client;
-		const c = newClient();
+		let c: ImapFlow;
 		try {
+			c = await newClient();
 			await c.connect();
 		} catch (err) {
 			throw friendlyError(err, 'IMAP');
@@ -98,6 +116,15 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 			return await fn();
 		} finally {
 			lock.release();
+		}
+	}
+
+	/** Keeps whatever the server said out of errors raised after sign-in. */
+	async function guard<T>(fn: () => Promise<T>): Promise<T> {
+		try {
+			return await fn();
+		} catch (err) {
+			throw friendlyError(err, 'IMAP', 'request');
 		}
 	}
 
@@ -284,12 +311,12 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 
 	async function getMessage(providerMessageId: string): Promise<ProviderMessageBody> {
 		const id = parseId(providerMessageId);
-		if (!id) throw new Error('Invalid message id');
+		if (!id) throw new MailError('Invalid message id');
 		const c = await connect();
 		const source = await withMailbox(c, id.path, true, async () => {
-			if (c.mailbox && String(c.mailbox.uidValidity) !== id.uidValidity) throw new Error('Message no longer exists on the server');
+			if (c.mailbox && String(c.mailbox.uidValidity) !== id.uidValidity) throw new MailError('Message no longer exists on the server');
 			const m = await c.fetchOne(String(id.uid), { source: true }, { uid: true });
-			if (!m || !m.source) throw new Error('Message not found on the server');
+			if (!m || !m.source) throw new MailError('Message not found on the server');
 			return m.source;
 		});
 		const parsed = await simpleParser(source);
@@ -356,7 +383,7 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 		const map = await folders(c);
 		let dest = map[to];
 		if (!dest) {
-			if (to !== 'archive') throw new Error(`This mailbox has no ${to} folder to move messages to`);
+			if (to !== 'archive') throw new MailError(`This mailbox has no ${to} folder to move messages to`);
 			await c.mailboxCreate('Archive').catch(() => {}); // may already exist unsubscribed/unlisted
 			dest = 'Archive';
 			map.archive = dest;
@@ -383,16 +410,18 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 						);
 					});
 				} catch (err) {
-					throw friendlyError(err, 'IMAP');
+					throw friendlyError(err, 'IMAP', 'request');
 				}
 			}
 		}
 		return result;
 	}
 
-	function transport() {
+	async function transport() {
+		const target = await pinned(smtp, 'SMTP');
 		return nodemailer.createTransport({
-			host: smtp.host,
+			host: target.host,
+			tls: { servername: target.servername },
 			port: smtp.port,
 			secure: smtp.secure,
 			requireTLS: !smtp.secure,
@@ -419,9 +448,9 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 		});
 		const raw = await composer.compile().build();
 		const recipients = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map((a) => a.address);
-		if (!recipients.length) throw new Error('No recipients');
+		if (!recipients.length) throw new MailError('No recipients');
 
-		const t = transport();
+		const t = await transport();
 		try {
 			await t.sendMail({ envelope: { from: message.from.address, to: recipients }, raw });
 		} catch (err) {
@@ -444,7 +473,7 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 		const c = await connect();
 		await folders(c).catch(() => {});
 		await close();
-		const t = transport();
+		const t = await transport();
 		try {
 			await t.verify();
 		} catch (err) {
@@ -469,5 +498,13 @@ export function createImapProvider(credentials: ImapCredentials, ctx: ProviderCo
 		}
 	}
 
-	return { testConnection, sync, getMessage, setFlags, move, send, close };
+	return {
+		testConnection,
+		sync: (state, options) => guard(() => sync(state, options)),
+		getMessage: (id) => guard(() => getMessage(id)),
+		setFlags: (ids, flags) => guard(() => setFlags(ids, flags)),
+		move: (ids, to) => guard(() => move(ids, to)),
+		send,
+		close
+	};
 }

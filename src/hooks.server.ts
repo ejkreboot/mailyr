@@ -13,7 +13,9 @@ const supabase: Handle = async ({ event, resolve }) => {
 			getAll: () => event.cookies.getAll(),
 			setAll: (cookiesToSet) => {
 				for (const { name, value, options } of cookiesToSet) {
-					event.cookies.set(name, value, { ...options, path: '/' });
+					// @supabase/ssr asks for httpOnly: false so a browser client could read the session.
+					// Mailyr has none: only the server uses these cookies, so page scripts never see them.
+					event.cookies.set(name, value, { ...options, path: '/', httpOnly: true });
 				}
 			}
 		}
@@ -45,7 +47,18 @@ const guard: Handle = async ({ event, resolve }) => {
 	redirect(303, user ? secondFactorPath(user, next) : `/login?next=${encodeURIComponent(next)}`);
 };
 
-export const handle = sequence(supabase, guard);
+// Sent with every response. The Content-Security-Policy for pages is set in vite.config.ts.
+const securityHeaders: Handle = async ({ event, resolve }) => {
+	const response = await resolve(event);
+	const { headers } = response;
+	headers.set('x-content-type-options', 'nosniff');
+	headers.set('x-frame-options', 'DENY');
+	headers.set('referrer-policy', 'same-origin');
+	if (event.url.protocol === 'https:') headers.set('strict-transport-security', 'max-age=63072000');
+	return response;
+};
+
+export const handle = sequence(securityHeaders, supabase, guard);
 
 // Log unexpected errors readably (Supabase errors are plain objects that print as "[object Object]").
 export const handleError: HandleServerError = ({ kind, error, event }) => {

@@ -4,7 +4,7 @@ A web email manager: one console for all your mailboxes, with junk mail handled 
 
 - **Unified inbox** across Gmail and any IMAP/SMTP provider, plus per-mailbox views.
 - **Senders view**: every sender ranked by volume. Open one to see all of its mail, then archive, delete or block it in one action, with no rules to set up.
-- **Automated unsubscribe**: RFC 8058 one-click POST first, then `mailto:` (sent from the mailbox that received the mail), then a link for you to confirm yourself. Every attempt is logged.
+- **Automated unsubscribe**: RFC 8058 one-click POST first, then `mailto:` (sent from the mailbox that received the mail, after you approve the address it goes to), then a link for you to confirm yourself. Every attempt is logged.
 - **Block**: future mail from a blocked sender goes straight to trash on every sync.
 - **Calendar**: a month view with your own events (create, edit, delete) plus read-only subscriptions to external calendars by iCal link (`https://` or `webcal://`). Unsubscribing removes the calendar and all of its events.
 - **To-do list** beside the calendar: drag (or use the arrow keys on the handle) to reorder; checking an item off removes it.
@@ -100,7 +100,9 @@ Mailyr requests the `gmail.modify` scope (read, label, trash and send). This is 
 
 Create keys at [dashboard.plaid.com](https://dashboard.plaid.com) with the **Transactions** product enabled, set them in `.env`, and apply the finance migration (`supabase db push`). Then open **Finance → Balances** and choose **Connect a bank**. When the institution has more than one account, Mailyr asks which ones to add; only those are synced and stored. The same institution can be connected more than once (two people's logins at one bank): each login is its own connection, and an account both logins can see (a joint account) is marked in the chooser and left unticked the second time, so it isn't counted twice. The choice can be changed later from **Institutions → Choose accounts** on the Balances page (removing an account removes its transactions; adding one pulls its history). Institutions and accounts can be renamed on the Balances page (the pencil beside the name); clearing a name goes back to the bank's own. The first connection imports recent months within seconds and the rest of the two-year history over the next few minutes; the page keeps checking while it is open.
 
-Plaid bills Transactions per connected institution per month in production. Disconnecting an institution in Mailyr ends the connection at Plaid as well, and deletes its accounts and transactions here.
+Plaid bills Transactions per connected institution per month in production. Disconnecting an institution in Mailyr ends the connection at Plaid as well, and deletes its accounts and transactions here. If Plaid can't be reached, nothing is removed and you can try again: the stored access token is the only way to end the connection there.
+
+The `finance_item_lockdown` migration makes the server the only writer of a connection's row (creating it, recording consent, removing it); apply it after this version of the app is deployed. With it, a user can't be deleted in Supabase while they still have connected institutions: disconnect them in the app first.
 
 A connection made before consent was recorded (before the `finance_consent` migration) is paused: the Finance pages ask its account holder to review and agree, and it updates again once they have.
 
@@ -142,5 +144,6 @@ GitHub runs these from `.github/`:
 - Sync is pull-based and runs on request; there is no background sync or push yet.
 - Initial sync pulls the newest 250 messages per folder; older mail isn't imported yet.
 - Outlook.com and many Microsoft 365 tenants have disabled password IMAP; OAuth for Microsoft isn't implemented yet.
+- IMAP and SMTP servers must be on the public internet and on the standard ports (IMAP 143 or 993; SMTP 25, 465, 587 or 2525). A local bridge such as Proton Bridge can't be used.
 - Finance is US-only (Plaid `country_codes: ['US']`) and assumes one currency for totals. There are no Plaid webhooks: data updates when a finance page is open. Investment and loan accounts show a balance only; their past balances aren't reconstructed.
 - A recurring charge needs to repeat before it is found: three times for monthly charges, twice for yearly ones. The cancellation directory was compiled on 2026-12-31; services change their account pages, so a link may land one step away from the cancel button.

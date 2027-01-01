@@ -19,28 +19,83 @@ export interface SyncSummary {
 	error: string | null;
 }
 
+/** Postgres text can't hold NUL, and JSON can't carry a lone surrogate: both come out of crafted headers. */
+const text = (value: string): string => value.replaceAll('\u0000', '').toWellFormed();
+const textOrNull = (value: string | null | undefined): string | null => (value == null ? null : text(value));
+
+/**
+ * A sender address as stored and matched: lowercase, without the characters that mean something
+ * in a filter list (quotes, backslash, comma, parentheses), angle brackets or whitespace.
+ * A From header can put any of these inside the brackets.
+ */
+const ADDRESS_NOISE = /[\s"\\,()<>\u0000-\u001f\u007f]/g;
+const plainAddress = (value: string | null | undefined): string => text(value ?? '').replace(ADDRESS_NOISE, '');
+const cleanAddress = (value: string | null | undefined): string => plainAddress(value).toLowerCase();
+const isCleanAddress = (value: string): boolean => value !== '' && value === cleanAddress(value);
+
+const cleanAddresses = (list: ProviderMessageHeader['to'] | null | undefined) =>
+	(list ?? []).map((a) => ({ name: textOrNull(a.name), address: plainAddress(a.address) }));
+
+/** The Date header is the sender's claim. One outside any sane range (or a day ahead of now) becomes now. */
+function sentAt(value: Date | null | undefined): string {
+	const now = Date.now();
+	const time = value instanceof Date ? value.getTime() : NaN;
+	return new Date(time >= 0 && time <= now + 86_400_000 ? time : now).toISOString();
+}
+
 function toRow(account: MailAccount, m: ProviderMessageHeader) {
 	return {
 		user_id: account.user_id,
 		account_id: account.id,
-		provider_message_id: m.providerMessageId,
-		thread_id: m.threadId,
+		provider_message_id: text(m.providerMessageId),
+		thread_id: textOrNull(m.threadId),
 		folder: m.folder,
-		from_name: m.fromName,
-		from_address: (m.fromAddress ?? '').toLowerCase(),
-		to_addresses: m.to,
-		cc_addresses: m.cc,
-		subject: m.subject,
-		snippet: m.snippet,
-		sent_at: (m.sentAt instanceof Date && !isNaN(m.sentAt.getTime()) ? m.sentAt : new Date()).toISOString(),
+		from_name: textOrNull(m.fromName),
+		from_address: cleanAddress(m.fromAddress),
+		to_addresses: cleanAddresses(m.to),
+		cc_addresses: cleanAddresses(m.cc),
+		subject: textOrNull(m.subject),
+		snippet: textOrNull(m.snippet),
+		sent_at: sentAt(m.sentAt),
 		is_read: m.isRead,
 		is_starred: m.isStarred,
 		has_attachments: m.hasAttachments,
-		list_unsubscribe: m.listUnsubscribe,
-		list_unsubscribe_post: m.listUnsubscribePost,
-		list_id: m.listId,
-		message_id_header: m.messageIdHeader
+		list_unsubscribe: textOrNull(m.listUnsubscribe),
+		list_unsubscribe_post: textOrNull(m.listUnsubscribePost),
+		list_id: textOrNull(m.listId),
+		message_id_header: textOrNull(m.messageIdHeader)
 	};
+}
+
+/** Postgres rejected the row's contents (classes 22 and 23), as opposed to the database being unreachable. */
+const isDataError = (error: { code?: string } | null): boolean => /^2[23]/.test(error?.code ?? '');
+
+/**
+ * Stores message rows. A row Postgres won't take is left out, so that one malformed message
+ * can't hold back every later sync; returns how many were stored.
+ */
+async function storeRows(supabase: SupabaseClient, account: MailAccount, rows: ReturnType<typeof toRow>[]): Promise<number> {
+	const options = { onConflict: 'account_id,provider_message_id' };
+	let stored = 0;
+	for (let i = 0; i < rows.length; i += CHUNK) {
+		const chunk = rows.slice(i, i + CHUNK);
+		const { error } = await supabase.from('messages').upsert(chunk, options);
+		if (!error) {
+			stored += chunk.length;
+			continue;
+		}
+		if (!isDataError(error)) check(error);
+		// Something in this chunk is unstorable: go one at a time and leave only that out.
+		let skipped = 0;
+		for (const row of chunk) {
+			const { error: rowError } = await supabase.from('messages').upsert(row, options);
+			if (!rowError) stored++;
+			else if (isDataError(rowError)) skipped++;
+			else check(rowError);
+		}
+		console.warn(`[sync] account ${account.id}: left out ${skipped} message(s) the database rejected`);
+	}
+	return stored;
 }
 
 /** Syncs in progress in this process, by account id. */
@@ -70,14 +125,11 @@ async function runSync(supabase: SupabaseClient, account: MailAccount): Promise<
 			})
 		);
 
-		const rows = result.messages.map((m) => toRow(account, m));
-		for (let i = 0; i < rows.length; i += CHUNK) {
-			const { error } = await supabase
-				.from('messages')
-				.upsert(rows.slice(i, i + CHUNK), { onConflict: 'account_id,provider_message_id' });
-			check(error);
-		}
-		summary.added = rows.length;
+		summary.added = await storeRows(
+			supabase,
+			account,
+			result.messages.map((m) => toRow(account, m))
+		);
 
 		for (const ids of chunks(result.removedIds, 100)) {
 			const { error } = await supabase
@@ -106,9 +158,11 @@ async function runSync(supabase: SupabaseClient, account: MailAccount): Promise<
 /** Sends inbox mail from blocked senders to trash. */
 async function applyBlockRules(supabase: SupabaseClient, account: MailAccount): Promise<number> {
 	const { data: rules } = await supabase.from('sender_rules').select('from_address').eq('action', 'block');
-	if (!rules?.length) return 0;
+	// Only plain addresses go into the filter list: anything else could add values of its own to it.
+	const blocked = (rules ?? []).map((r) => r.from_address as string).filter(isCleanAddress);
+	if (!blocked.length) return 0;
 	const hits: { id: string; provider_message_id: string }[] = [];
-	for (const addresses of chunks(rules.map((r) => r.from_address as string), 50)) {
+	for (const addresses of chunks(blocked, 50)) {
 		const { data } = await supabase
 			.from('messages')
 			.select('id, provider_message_id')

@@ -27,25 +27,66 @@ export function senderLabel(name: string | null | undefined, address: string): s
 	return name?.trim() || address || '(unknown sender)';
 }
 
+/** Characters a display name can hold bare. Anything else (a comma, say) means it has to be quoted. */
+const BARE_NAME = /^[\p{L}\p{N} !#$%&'*+/=?^_`{|}~-]+$/u;
+
+/**
+ * "Name <a@b>". A name is the sender's to choose, so one that could read as a second address
+ * ("x@evil.example, John") is quoted: parseAddressList then keeps it as a name.
+ */
 export function formatAddress(a: Address): string {
-	return a.name ? `${a.name} <${a.address}>` : a.address;
+	const name = a.name?.replace(/[\r\n]+/g, ' ').trim();
+	if (!name) return a.address;
+	return `${BARE_NAME.test(name) ? name : `"${name.replace(/(["\\])/g, '\\$1')}"`} <${a.address}>`;
 }
 
 export function formatAddresses(list: Address[] | null | undefined): string {
 	return (list ?? []).map(formatAddress).join(', ');
 }
 
-/** Parse "Name <a@b>, c@d" into addresses. */
+/** Splits on commas, semicolons and line breaks that are outside quotes and angle brackets. */
+function splitAddresses(input: string): string[] {
+	const parts: string[] = [];
+	let current = '';
+	let quoted = false;
+	let angle = false;
+	for (let i = 0; i < input.length; i++) {
+		const c = input[i];
+		if (quoted) {
+			if (c === '\\' && i + 1 < input.length) current += c + input[++i];
+			else {
+				if (c === '"') quoted = false;
+				current += c;
+			}
+		} else if (c === '"') {
+			quoted = true;
+			current += c;
+		} else if (c === '<' || c === '>') {
+			angle = c === '<';
+			current += c;
+		} else if (!angle && (c === ',' || c === ';' || c === '\n')) {
+			parts.push(current);
+			current = '';
+		} else current += c;
+	}
+	parts.push(current);
+	return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+/** `"A \"B\""` → `A "B"`; a bare name is returned trimmed. */
+function unquoteName(raw: string): string | null {
+	const name = raw.trim();
+	const quoted = name.match(/^"(.*)"$/s);
+	return (quoted ? quoted[1].replace(/\\(.)/gs, '$1') : name) || null;
+}
+
+/** Parse `Name <a@b>, "Last, First" <c@d>, e@f` into addresses. */
 export function parseAddressList(input: string): Address[] {
-	return input
-		.split(/[,;\n]/)
-		.map((s) => s.trim())
-		.filter(Boolean)
-		.map((part) => {
-			const m = part.match(/^(.*)<([^>]+)>$/);
-			if (m) return { name: m[1].trim().replace(/^"|"$/g, '') || null, address: m[2].trim() };
-			return { name: null, address: part };
-		});
+	return splitAddresses(input).map((part) => {
+		const m = part.match(/^(.*)<([^<>]*)>$/s);
+		if (m) return { name: unquoteName(m[1]), address: m[2].trim() };
+		return { name: null, address: part };
+	});
 }
 
 export function plural(n: number, one: string, many = one + 's'): string {

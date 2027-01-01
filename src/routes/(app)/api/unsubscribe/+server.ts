@@ -4,9 +4,15 @@ import { unsubscribe } from '#lib/server/unsubscribe.ts';
 import type { RequestHandler } from './$types';
 import { check } from '#lib/server/db-error.ts';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * POST { sender, then?: 'archive'|'trash', block?: boolean }
- * -> { status, method, url?, message?, moved? }
+ * POST { sender, messageId?, mailto?, then?: 'archive'|'trash', block?: boolean }
+ * -> { status, method, url?, target?, message?, moved? }
+ *
+ * `messageId` unsubscribes using that message's header (from the message view).
+ * When unsubscribing means sending an email, nothing is done and the answer is
+ * { status: 'confirm', target }: post again with `mailto: target` once the user agrees.
  */
 export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) error(401, 'Not signed in');
@@ -15,8 +21,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!sender) error(400, 'Provide a sender');
 	const then = body.then === 'archive' || body.then === 'trash' ? body.then : null;
 	if (body.then != null && !then) error(400, 'Invalid "then"');
+	if (body.messageId != null && !(typeof body.messageId === 'string' && UUID.test(body.messageId))) error(400, 'Invalid "messageId"');
+	if (body.mailto != null && !(typeof body.mailto === 'string' && body.mailto.length <= 254)) error(400, 'Invalid "mailto"');
 
-	const result = await unsubscribe(locals.supabase, locals.user.id, sender);
+	const result = await unsubscribe(locals.supabase, locals.user.id, sender, { messageId: body.messageId, mailto: body.mailto });
+	// Nothing has happened yet, so nothing follows either.
+	if (result.status === 'confirm') return json(result);
 	let moved: number | undefined;
 
 	try {

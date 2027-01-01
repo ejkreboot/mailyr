@@ -110,7 +110,7 @@ export const IMAP_PRESETS: ImapPreset[] = [
 		domains: [],
 		imap: tls('', 993),
 		smtp: tls('', 465),
-		hint: 'Enter your provider’s IMAP and SMTP server details under advanced settings. Proton Mail users can point this at Proton Bridge (127.0.0.1) only when Mailyr runs on the same machine.',
+		hint: 'Enter your provider’s IMAP and SMTP server details under advanced settings.',
 		appPassword: false
 	}
 ];

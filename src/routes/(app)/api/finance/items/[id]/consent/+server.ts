@@ -9,6 +9,6 @@ import type { RequestHandler } from './$types';
  */
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	const body = await request.json().catch(() => null);
-	const item = await recordConsent(locals.supabase, params.id, body?.consent);
+	const item = await recordConsent(locals.supabase, locals.user!.id, params.id, body?.consent);
 	return json({ result: item.selected_accounts?.length === 0 ? null : await syncItem(locals.supabase, item) });
 };

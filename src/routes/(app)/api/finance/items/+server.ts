@@ -27,7 +27,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		let item;
 		if (typeof data.publicToken === 'string') {
 			const institution = (data.institution ?? {}) as Record<string, unknown>;
-			item = await connectItem(locals.supabase, data.publicToken, { id: text(institution.id), name: text(institution.name) }, data.consent);
+			item = await connectItem(locals.user!.id, data.publicToken, { id: text(institution.id), name: text(institution.name) }, data.consent);
 			const accounts = await accountChoices(locals.supabase, item);
 			if (accounts.length !== 1 || accounts[0].duplicate) return json({ choose: item.id });
 			return json({ result: await selectAccounts(locals.supabase, item.id, [accounts[0].id]) });
@@ -56,7 +56,7 @@ export const DELETE: RequestHandler = async ({ request, locals }) => {
 	const id = text((await body(request)).id);
 	if (!id) error(400, 'Provide id');
 	try {
-		await disconnectItem(locals.supabase, id);
+		await disconnectItem(locals.supabase, locals.user!.id, id);
 	} catch (e) {
 		if (e instanceof PlaidError) error(502, e.display ?? e.message);
 		throw e;
