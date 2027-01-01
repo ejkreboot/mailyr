@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays, so new advisories surface without a push.
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+        # Fake placeholders: src/env.ts requires these to be set at build time.
+        env:
+          PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.invalid
+          PUBLIC_SUPABASE_ANON_KEY: ci-fake-anon-key
+          SUPABASE_SERVICE_ROLE_KEY: ci-fake-service-role-key
+          # base64 of "ci-placeholder-not-a-real-key!!!" (32 bytes)
+          MAILYR_ENCRYPTION_KEY: Y2ktcGxhY2Vob2xkZXItbm90LWEtcmVhbC1rZXkhISE=
+      - run: node scripts/check-rls.mjs
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm audit --audit-level=high
