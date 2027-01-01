@@ -3,15 +3,8 @@
 
 	const systems = [
 		{ ...SYSTEMS.com, text: 'Every mailbox reports to one console. Gmail and IMAP together, or each on its own.' },
-		{
-			...SYSTEMS.snd,
-			text: 'Name a sender and I will show you everything they sent. Archive it, delete it, block them, or ask to be unsubscribed.'
-		},
 		{ ...SYSTEMS.cal, text: 'Your events, the calendars you subscribe to, and what remains to be done, side by side.' },
-		{
-			...SYSTEMS.fin,
-			text: 'Balances, spending and recurring charges from the accounts you choose to connect.'
-		}
+		{ ...SYSTEMS.fin, text: 'Balances, spending and recurring charges from the accounts you choose to connect.' }
 	];
 </script>
 
@@ -144,7 +137,7 @@
 	/* Instrument screens, each labelled with a three-letter system code. */
 	.systems {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: var(--space-3);
 		padding-inline: var(--space-6);
 	}
@@ -176,11 +169,13 @@
 
 	@media (max-width: 760px) {
 		.systems {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
 			padding-inline: 0;
 		}
 	}
 	@media (max-width: 560px) {
+		.systems {
+			grid-template-columns: minmax(0, 1fr);
+		}
 		.hero {
 			flex-direction: column;
 			gap: var(--space-4);

@@ -78,6 +78,10 @@
 						{#if f.id === 'inbox' && totalUnread}<span class="count">{totalUnread}</span>{/if}
 					</a>
 				{/each}
+				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
+					<Icon name="group" />
+					<span class="grow">Senders</span>
+				</a>
 			</div>
 
 			{#if data.accounts.length}
@@ -99,17 +103,6 @@
 					{/each}
 				</div>
 			{/if}
-
-			<div>
-				<h2 class="system section">
-					<span class="code display">{SYSTEMS.snd.code}</span>
-					<span class="eyebrow">{SYSTEMS.snd.name}</span>
-				</h2>
-				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
-					<Icon name="group" />
-					<span class="grow">Senders</span>
-				</a>
-			</div>
 
 			<div>
 				<h2 class="system section">
