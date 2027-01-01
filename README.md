@@ -120,7 +120,7 @@ npm run dev
 
 ### Deploy
 
-The project uses `@sveltejs/adapter-vercel` (Node 24, 60s function limit for sync). Import the repo in Vercel, add the environment variables above, and add the production origin to the Supabase and Google redirect settings.
+The project uses `@sveltejs/adapter-vercel` (Node 24, 60s function limit for sync). Import the repo in Vercel, add the environment variables above, and add the production origin to the Supabase and Google redirect settings. Only `main` is deployed (`vercel.json`): other branches aren't built, so the secrets stay out of Vercel's Preview environment.
 
 ## Scripts
 
