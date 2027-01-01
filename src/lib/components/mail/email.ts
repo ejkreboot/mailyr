@@ -115,7 +115,9 @@ export function sanitizeHtml(html: string): string {
 	let last = '';
 	for (const token of tokenize(html)) {
 		if (token.kind === 'text') {
-			out += html.slice(token.start, token.end);
+			// A stray "<" is text only while what follows it stays put. Once a tag or comment after it
+			// is removed it can join the next characters into a tag that was never checked.
+			out += html.slice(token.start, token.end).replaceAll('<', '&lt;');
 		} else if (token.kind === 'raw') {
 			if (REMOVED_TAGS.has(last)) continue;
 			// Style sheets: old mail wraps them in "<!-- -->". Nothing in them may read as a tag.
@@ -126,17 +128,23 @@ export function sanitizeHtml(html: string): string {
 		} else {
 			last = token.name;
 			if (REMOVED_TAGS.has(token.name)) continue;
+			let tag = '';
 			let from = token.start;
 			for (const a of token.attributes) {
-				if (a.name.startsWith('on')) {
-					out += html.slice(from, a.start);
+				// A name starting with "=" goes too: once the attribute before it is removed, it would
+				// give a value to an earlier one ("href onx=1 =javascript:…").
+				if (a.name.startsWith('on') || a.name.startsWith('=')) {
+					tag += html.slice(from, a.start);
 					from = a.end;
 				} else if (URL_ATTRIBUTES.has(a.name) && /^(?:java|vb)script:/i.test(a.value.replace(/[\u0000-\u0020]/g, ''))) {
-					out += html.slice(from, a.valueStart) + '"#"';
+					tag += html.slice(from, a.valueStart) + '"#"';
 					from = a.end;
 				}
 			}
-			out += html.slice(from, token.end);
+			tag += html.slice(from, token.end);
+			// Where browsers read tags as text (<textarea>, <xmp>), an attribute can hold the closing
+			// tag and then markup that hasn't been checked. Escaped, it stays part of the attribute.
+			out += '<' + tag.slice(1).replace(/</g, '&lt;');
 		}
 	}
 	return out;
