@@ -31,7 +31,8 @@
 	const title = $derived(
 		page.url.pathname.startsWith('/finance/spending') ? 'Spending' : page.url.pathname.startsWith('/finance/recurring') ? 'Subscriptions' : 'Balances'
 	);
-	const broken = $derived(finance.items.filter((i) => i.status !== 'ok'));
+	/** Not working. One still awaiting consent asks for that first: it can't be repaired without it. */
+	const broken = $derived(finance.items.filter((i) => i.status !== 'ok' && !i.needs_consent));
 	/** Connected before consent was recorded; not updated until the account holder agrees. */
 	const unconsented = $derived(finance.items.filter((i) => i.needs_consent));
 	/** Connected, with the choice of accounts still to make. */

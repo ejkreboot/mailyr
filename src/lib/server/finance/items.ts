@@ -83,10 +83,16 @@ export async function loadToken(item: Pick<ItemRow, 'id'>): Promise<string> {
 
 /**
  * A Link token: for a new connection, or with `itemId` to repair an existing one.
- * A new connection needs the account holder's consent first (the route checks it).
+ * A new connection needs the account holder's consent first (the route checks it), and a
+ * repair needs it to be on record.
  */
 export async function linkToken(sb: SupabaseClient, userId: string, itemId?: string): Promise<string> {
-	const accessToken = itemId ? await loadToken(await getItemRow(sb, itemId)) : undefined;
+	let accessToken: string | undefined;
+	if (itemId) {
+		const item = await getItemRow(sb, itemId);
+		requireConsent(item);
+		accessToken = await loadToken(item);
+	}
 	return createLinkToken({ userId, accessToken, redirectUri: PLAID_REDIRECT_URI });
 }
 
