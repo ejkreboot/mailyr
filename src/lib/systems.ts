@@ -4,3 +4,8 @@ export const SYSTEMS = {
 	cal: { code: 'CAL', name: 'Calendar' },
 	fin: { code: 'FIN', name: 'Finance' }
 } as const;
+
+export type SystemId = keyof typeof SYSTEMS;
+
+/** Dot-separated ids of the systems collapsed in the sidebar. */
+export const COLLAPSED_COOKIE = 'nav_collapsed';

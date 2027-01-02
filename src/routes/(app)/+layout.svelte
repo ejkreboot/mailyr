@@ -3,13 +3,22 @@
 	import { invalidateAll } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
-	import { SYSTEMS } from '#lib/systems.ts';
+	import { COLLAPSED_COOKIE, SYSTEMS, type SystemId } from '#lib/systems.ts';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
 
 	let syncing = $state(false);
 	let navOpen = $state(false);
+
+	// Kept in a cookie so the server renders the sidebar as it was left.
+	// svelte-ignore state_referenced_locally
+	let collapsed = $state<SystemId[]>(data.collapsed);
+
+	function toggle(id: SystemId) {
+		collapsed = collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id];
+		document.cookie = `${COLLAPSED_COOKIE}=${collapsed.join('.')}; path=/; max-age=31536000; samesite=lax`;
+	}
 
 	const folders = [
 		{ id: 'inbox', label: 'Inbox', icon: 'inbox' },
@@ -56,6 +65,18 @@
 	const isFolder = (id: string) => page.url.pathname === `/mail/${id}` && !currentAccount;
 </script>
 
+{#snippet heading(id: SystemId)}
+	{@const open = !collapsed.includes(id)}
+	<h2 class="system">
+		<button class="toggle" aria-expanded={open} aria-controls="nav-{id}" onclick={() => toggle(id)}>
+			<span class="code display">{SYSTEMS[id].code}</span>
+			<span class="eyebrow grow">{SYSTEMS[id].name}</span>
+			{#if id === 'com' && !open && totalUnread}<span class="count">{totalUnread}</span>{/if}
+			<Icon name="expand_more" class="chevron" />
+		</button>
+	</h2>
+{/snippet}
+
 <div class="shell" class:nav-open={navOpen}>
 	<aside class="sidebar">
 		<a class="brand row" href="/mail/inbox">
@@ -63,75 +84,71 @@
 			<span class="display">Mailyr</span>
 		</a>
 
-		<a class="btn btn-primary compose" href="/compose"><Icon name="edit" /> Compose</a>
-
 		<nav class="stack nav">
 			<div>
-				<h2 class="system section">
-					<span class="code display">{SYSTEMS.com.code}</span>
-					<span class="eyebrow">{SYSTEMS.com.name}</span>
-				</h2>
-				{#each folders as f}
-					<a class="nav-item" class:active={isFolder(f.id)} href="/mail/{f.id}">
-						<Icon name={f.icon} />
-						<span class="grow">{f.label}</span>
-						{#if f.id === 'inbox' && totalUnread}<span class="count">{totalUnread}</span>{/if}
-					</a>
-				{/each}
-				<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
-					<Icon name="group" />
-					<span class="grow">Senders</span>
-				</a>
-			</div>
-
-			{#if data.accounts.length}
-				<div>
-					<div class="eyebrow section">Mailboxes</div>
-					{#each data.accounts as a (a.id)}
-						<a
-							class="nav-item"
-							class:active={currentAccount === a.id}
-							href="/mail/inbox?account={a.id}"
-							title={a.sync_error ? `Sync error: ${a.sync_error}` : a.email}
-						>
-							<span class="dot" style="--acct: {a.color}"></span>
-							<span class="grow truncate">{a.display_name || a.email}</span>
-							{#if a.sync_error}<Icon name="error" class="err" />{:else if data.unread[a.id]}<span class="count"
-									>{data.unread[a.id]}</span
-								>{/if}
+				{@render heading('com')}
+				<div id="nav-com" hidden={collapsed.includes('com')}>
+					<a class="btn btn-primary compose" href="/compose"><Icon name="edit" /> Compose</a>
+					{#each folders as f}
+						<a class="nav-item" class:active={isFolder(f.id)} href="/mail/{f.id}">
+							<Icon name={f.icon} />
+							<span class="grow">{f.label}</span>
+							{#if f.id === 'inbox' && totalUnread}<span class="count">{totalUnread}</span>{/if}
 						</a>
 					{/each}
-				</div>
-			{/if}
+					<a class="nav-item" class:active={page.url.pathname.startsWith('/senders')} href="/senders">
+						<Icon name="group" />
+						<span class="grow">Senders</span>
+					</a>
 
-			<div>
-				<h2 class="system section">
-					<span class="code display">{SYSTEMS.cal.code}</span>
-					<span class="eyebrow">{SYSTEMS.cal.name}</span>
-				</h2>
-				<a class="nav-item" class:active={page.url.pathname.startsWith('/calendar')} href="/calendar">
-					<Icon name="calendar_month" />
-					<span class="grow">Calendar</span>
-				</a>
+					{#if data.accounts.length}
+						<div class="mailboxes">
+							<div class="eyebrow section">Mailboxes</div>
+							{#each data.accounts as a (a.id)}
+								<a
+									class="nav-item"
+									class:active={currentAccount === a.id}
+									href="/mail/inbox?account={a.id}"
+									title={a.sync_error ? `Sync error: ${a.sync_error}` : a.email}
+								>
+									<span class="dot" style="--acct: {a.color}"></span>
+									<span class="grow truncate">{a.display_name || a.email}</span>
+									{#if a.sync_error}<Icon name="error" class="err" />{:else if data.unread[a.id]}<span class="count"
+											>{data.unread[a.id]}</span
+										>{/if}
+								</a>
+							{/each}
+						</div>
+					{/if}
+				</div>
 			</div>
 
 			<div>
-				<h2 class="system section">
-					<span class="code display">{SYSTEMS.fin.code}</span>
-					<span class="eyebrow">{SYSTEMS.fin.name}</span>
-				</h2>
-				<a class="nav-item" class:active={page.url.pathname === '/finance'} href="/finance">
-					<Icon name="account_balance_wallet" />
-					<span class="grow">Balances</span>
-				</a>
-				<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/spending')} href="/finance/spending">
-					<Icon name="bar_chart" />
-					<span class="grow">Spending</span>
-				</a>
-				<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/recurring')} href="/finance/recurring">
-					<Icon name="autorenew" />
-					<span class="grow">Subscriptions</span>
-				</a>
+				{@render heading('cal')}
+				<div id="nav-cal" hidden={collapsed.includes('cal')}>
+					<a class="nav-item" class:active={page.url.pathname.startsWith('/calendar')} href="/calendar">
+						<Icon name="calendar_month" />
+						<span class="grow">Calendar</span>
+					</a>
+				</div>
+			</div>
+
+			<div>
+				{@render heading('fin')}
+				<div id="nav-fin" hidden={collapsed.includes('fin')}>
+					<a class="nav-item" class:active={page.url.pathname === '/finance'} href="/finance">
+						<Icon name="account_balance_wallet" />
+						<span class="grow">Balances</span>
+					</a>
+					<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/spending')} href="/finance/spending">
+						<Icon name="bar_chart" />
+						<span class="grow">Spending</span>
+					</a>
+					<a class="nav-item" class:active={page.url.pathname.startsWith('/finance/recurring')} href="/finance/recurring">
+						<Icon name="autorenew" />
+						<span class="grow">Subscriptions</span>
+					</a>
+				</div>
 			</div>
 		</nav>
 
@@ -187,7 +204,8 @@
 		font-size: var(--text-md);
 	}
 	.compose {
-		margin: 0 var(--space-2);
+		display: flex;
+		margin: var(--space-3) var(--space-2);
 		height: 42px;
 	}
 	.nav {
@@ -198,11 +216,37 @@
 		padding: 0 var(--space-3) var(--space-2);
 	}
 	.system {
-		display: flex;
-		align-items: baseline;
-		gap: var(--space-2);
 		margin-bottom: var(--space-2);
 		border-bottom: 1px solid var(--border);
+	}
+	.toggle {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		padding: var(--space-1) var(--space-3) var(--space-2);
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.toggle :global(.chevron) {
+		font-size: 18px;
+		color: var(--text-faint);
+		transition:
+			transform var(--transition),
+			color var(--transition);
+	}
+	.toggle:hover :global(.chevron) {
+		color: var(--text);
+	}
+	.toggle[aria-expanded='false'] :global(.chevron) {
+		transform: rotate(-90deg);
+	}
+	.mailboxes {
+		margin-top: var(--space-5);
 	}
 	.code {
 		font-size: var(--text-sm);
