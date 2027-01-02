@@ -41,11 +41,12 @@
 </main>
 
 <style>
+	/* One column, as wide as the hero. */
 	.landing {
 		flex: 1;
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
+		display: grid;
+		grid-template-columns: fit-content(100%);
+		place-content: center;
 		gap: var(--space-7);
 	}
 	.hero {
@@ -64,15 +65,20 @@
 		flex-direction: column;
 		gap: var(--space-3);
 	}
+	/* Sized by the actions row: these two wrap to it, so the hero ends where its text does. */
+	.pitch h1,
+	.voice {
+		width: 0;
+	}
 	.pitch h1 {
 		font-size: clamp(1.25rem, 3vw, 1.9rem);
 		line-height: 1.4;
-		max-width: 20ch;
+		min-width: min(100%, 20ch);
 	}
 	.voice {
 		font-size: var(--text-lg);
 		font-weight: 300;
-		max-width: 52ch;
+		min-width: 100%;
 	}
 	.actions {
 		flex-wrap: wrap;
@@ -84,7 +90,9 @@
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: var(--space-3);
-		padding-inline: var(--space-6);
+		/* Fill the column without widening it. */
+		width: 0;
+		min-width: 100%;
 	}
 	.screen {
 		display: flex;
@@ -112,11 +120,6 @@
 		color: var(--screen-text);
 	}
 
-	@media (max-width: 760px) {
-		.systems {
-			padding-inline: 0;
-		}
-	}
 	@media (max-width: 560px) {
 		.systems {
 			grid-template-columns: minmax(0, 1fr);
