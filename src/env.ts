@@ -64,5 +64,9 @@ export const variables = defineEnvVars({
 	PLAID_REDIRECT_URI: {
 		schema: optional,
 		description: 'Optional. <origin>/finance/oauth, registered in the Plaid dashboard; needed only for bank OAuth on mobile browsers.'
+	},
+	RENTCAST_KEY: {
+		schema: optional,
+		description: 'RentCast API key (property value estimates). Optional: property values are entered by hand without it.'
 	}
 });

@@ -1,10 +1,25 @@
 // Deterministic sample ledger (two institutions, 24 months of one household) for the finance views.
 // Used only in development, so the views work without linking a real bank.
+import { dev } from '$app/env';
+import type { Cookies } from '@sveltejs/kit';
 import { addDays, addMonths, dayNumber, daysBetween, daysInMonth, monthOf, shiftMonth } from '#lib/finance/dates.ts';
 import { merchantOf } from '#lib/finance/merchant.ts';
-import type { FinanceAccount, FinanceItem, Txn } from '#lib/finance/types.ts';
+import type { FinanceAccount, FinanceItem, Property, Txn } from '#lib/finance/types.ts';
 
-type Acct = 'checking' | 'savings' | 'auto' | 'brokerage' | 'card';
+const DEMO_COOKIE = 'mailyr_finance_demo';
+
+/** Sample data is a development aid: `/finance?demo=1` turns it on, `?demo=0` off. */
+export function isDemo(cookies: Cookies): boolean {
+	return dev && cookies.get(DEMO_COOKIE) === '1';
+}
+
+export function setDemo(cookies: Cookies, on: boolean) {
+	if (!dev) return;
+	if (on) cookies.set(DEMO_COOKIE, '1', { path: '/', httpOnly: true, sameSite: 'lax' });
+	else cookies.delete(DEMO_COOKIE, { path: '/' });
+}
+
+type Acct = 'checking' | 'savings' | 'auto' | 'mortgage' | 'brokerage' | 'card';
 type Channel = 'online' | 'in store' | 'other';
 
 interface Payee {
@@ -374,7 +389,8 @@ export function demoLedger(today: string): { items: FinanceItem[]; accounts: Fin
 		current_balance: current,
 		credit_limit: limit,
 		currency: 'USD',
-		hidden: false
+		hidden: false,
+		property_id: null
 	});
 
 	return {
@@ -383,9 +399,32 @@ export function demoLedger(today: string): { items: FinanceItem[]; accounts: Fin
 			account('checking', 1, 'Everyday Checking', '4417', 'depository', 'checking', 4286.17),
 			account('savings', 1, 'High-Yield Savings', '9032', 'depository', 'savings', 21764.52),
 			account('auto', 1, 'Auto Loan', '7781', 'loan', 'auto', 11897.34),
+			account('mortgage', 1, 'Mortgage', '3350', 'loan', 'mortgage', 184250.6),
 			account('brokerage', 1, 'Brokerage', '2206', 'investment', 'brokerage', 48312.88),
 			account('card', 2, 'Northstar Rewards', '5512', 'credit', 'credit card', owed, 12000)
 		],
 		transactions
+	};
+}
+
+/** A property to go with the sample ledger's mortgage. */
+export function demoProperty(today: string): { property: Property; loanId: string } {
+	const id = 'demo-property-1';
+	const value = (n: number, back: number, amount: number, source: 'purchase' | 'appraisal') => ({
+		id: `demo-value-${n}`, property_id: id, date: addDays(today, -back), amount, source, range_low: null, range_high: null
+	});
+	return {
+		property: {
+			id,
+			name: 'Lake Cabin',
+			address: '12 Sample Shore Rd, Springfield, IL 62701',
+			currency: 'USD',
+			hidden: false,
+			auto_estimate: false,
+			estimate_checked_at: null,
+			estimate_error: null,
+			values: [value(1, 420, 262000, 'purchase'), value(2, 45, 281000, 'appraisal')]
+		},
+		loanId: acctId('mortgage')
 	};
 }

@@ -27,3 +27,6 @@ PLAID_ENV=
 # Optional: <app origin>/finance/oauth, also registered in the Plaid dashboard.
 # Only needed for bank OAuth sign-in on mobile browsers; desktop uses a pop-up.
 PLAID_REDIRECT_URI=
+
+# rentcast api for property valuations
+RENTCAST_KEY=

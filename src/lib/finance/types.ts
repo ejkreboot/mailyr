@@ -54,6 +54,37 @@ export interface FinanceAccount {
 	credit_limit: number | null;
 	currency: string;
 	hidden: boolean;
+	/** The property a loan is secured by. */
+	property_id: string | null;
+}
+
+/** Where a property's value came from. All but 'rentcast' are entered by the user. */
+export type ValueSource = 'estimate' | 'appraisal' | 'assessment' | 'purchase' | 'rentcast';
+
+/** Row in public.finance_property_values: what a property was worth on a date. */
+export interface PropertyValue {
+	id: string;
+	property_id: string;
+	/** `YYYY-MM-DD` */
+	date: string;
+	amount: number;
+	source: ValueSource;
+	range_low: number | null;
+	range_high: number | null;
+}
+
+/** Row in public.finance_properties, with its values. */
+export interface Property {
+	id: string;
+	name: string;
+	address: string | null;
+	currency: string;
+	hidden: boolean;
+	/** The address may be sent to RentCast, and its estimate is refreshed monthly. */
+	auto_estimate: boolean;
+	estimate_checked_at: string | null;
+	estimate_error: string | null;
+	values: PropertyValue[];
 }
 
 /** Row in public.finance_transactions. */
@@ -85,6 +116,8 @@ export interface Ledger {
 	items: FinanceItem[];
 	/** All accounts, hidden ones included. */
 	accounts: FinanceAccount[];
+	/** All properties, hidden ones included. */
+	properties: Property[];
 	/** Transactions of visible accounts, newest first. */
 	transactions: Txn[];
 	/** merchant_key → category id chosen by the user. */

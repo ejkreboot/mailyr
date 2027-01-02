@@ -5,6 +5,8 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import AccountPicker from '#lib/components/finance/AccountPicker.svelte';
 	import ConsentDialog from '#lib/components/finance/ConsentDialog.svelte';
+	import PropertyDialog from '#lib/components/finance/PropertyDialog.svelte';
+	import { addProperty } from '#lib/components/finance/property-dialog.svelte.ts';
 	import { chooseAccounts } from '#lib/components/finance/account-picker.svelte.ts';
 	import { financeCall } from '#lib/components/finance/api.ts';
 	import { askConsent } from '#lib/components/finance/consent.svelte.ts';
@@ -193,7 +195,7 @@
 		</div>
 	{/if}
 
-	{#if finance.items.length || page.url.pathname.startsWith('/finance/oauth')}
+	{#if finance.items.length || finance.owned || page.url.pathname.startsWith('/finance/oauth')}
 		{@render children()}
 	{:else if finance.migrated}
 		<section class="panel">
@@ -203,6 +205,7 @@
 				{#if canConnect}
 					<button class="btn btn-primary" onclick={() => link()} disabled={linking}><Icon name="account_balance" /> Connect a bank</button>
 				{/if}
+				<button class="btn" onclick={addProperty}><Icon name="add_home" /> Add property</button>
 			</div>
 		</section>
 	{/if}
@@ -210,6 +213,7 @@
 
 <AccountPicker ondone={chosen} />
 <ConsentDialog />
+<PropertyDialog estimates={finance.estimates} />
 
 <style>
 	.actions {

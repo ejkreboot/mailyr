@@ -9,7 +9,7 @@ A web email manager: one console for all your mailboxes, with junk mail handled 
 - **Calendar**: a month view with your own events (create, edit, delete) plus read-only subscriptions to external calendars by iCal link (`https://` or `webcal://`). Unsubscribing removes the calendar and all of its events.
 - **To-do list** beside the calendar: drag (or use the arrow keys on the handle) to reorder; checking an item off removes it.
 - **Finance**: connect banks and cards through Plaid, then:
-  - **Balances**: net worth with a 90-day trend, every account grouped (cash, credit, investments, loans), credit utilisation, and the recurring charges due in the next 14 days.
+  - **Balances**: net worth with a 90-day trend, every account grouped (cash, credit, investments, real estate, loans), credit utilisation, equity in each property, and the recurring charges due in the next 14 days.
   - **Spending**: a month at a time — where income went (flow diagram), categories against their 3-month average, spending pace against the month before, a 12-month trend, and every transaction. Changing a transaction's category re-files everything from that merchant.
   - **Subscriptions**: recurring charges found in the transaction history, split into subscriptions and bills. Charges worth a second look are listed first (a price rise, a yearly renewal coming up, several services of the same kind, mail from the merchant that is never opened). Each one shows its charge history and how to cancel: a direct link and steps for ~140 common services, or Apple / Google Play / PayPal / Amazon when the charge is billed through them. Mark one cancelled and Mailyr flags it if it charges again.
 
@@ -82,6 +82,7 @@ Copy `.env.ex` to `.env` and fill it in:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional; needed only for Gmail OAuth. |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | Optional; needed only for Finance. |
 | `PLAID_ENV` | `production` (default) or `sandbox`: the environment the secret belongs to. |
+| `RENTCAST_KEY` | Optional; monthly property value estimates. Without it, values are entered by hand. |
 | `PLAID_REDIRECT_URI` | Optional. `<origin>/finance/oauth`, also registered in the Plaid dashboard. Only needed for bank OAuth sign-in on mobile browsers; desktop browsers use a pop-up. |
 
 ### 3. Gmail (optional)
@@ -111,6 +112,12 @@ The `finance_item_lockdown` migration makes the server the only writer of a conn
 A connection made before consent was recorded (before the `finance_consent` migration) is paused: the Finance pages ask its account holder to review and agree, and it updates again once they have.
 
 With a sandbox secret (`PLAID_ENV=sandbox`), Plaid's test institutions accept `user_good` / `pass_good`. In development you can also look at the views with built-in sample data and no bank at all: open `/finance?demo=1` (and `/finance?demo=0` to go back). Sample mode never reads or writes the finance tables.
+
+**Real estate.** Add a property on the Balances page with a value and its date, and tick the loans secured by it. Its full value counts as an asset and the loans stay among the debts; equity is shown but not added again. Each value is kept (`finance_property_values`) and the latest one counts. In the trend, a property moves in a straight line between dated values and is level before the first, so adding one doesn't read as a gain. The checkbox under net worth takes real estate, and the loans on it, out of the figures.
+
+With a [RentCast](https://developers.rentcast.io) key, a property can be estimated from its address. This is off until turned on for a property, because it sends the address to RentCast. Requests are metered (and billed beyond the plan's allowance), so an estimate is refreshed at most every 30 days when the Balances page opens, and at most once a day from the property's update button.
+
+The `finance_properties` migration only adds to the schema: apply it before deploying this version of the app, which reports the finance tables as out of date without it.
 
 ### 5. Run
 

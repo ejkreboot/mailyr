@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { isDemo } from '#lib/server/finance/ledger.ts';
+import { isDemo } from '#lib/server/finance/demo.ts';
 import { syncAllItems } from '#lib/server/finance/sync.ts';
 import type { RequestHandler } from './$types';
 

@@ -15,6 +15,7 @@
 		<li><strong>Mail:</strong> a cache of message headers and summaries: sender, recipients, subject, preview snippet, date, folder, read and starred state, whether there are attachments, and mailing list details. Message bodies and attachments are fetched from your provider when you open them and are not stored.</li>
 		<li><strong>What you create:</strong> calendar events, subscribed calendar addresses, invitations you add from mail, to-do items, blocked senders and a log of unsubscribe requests.</li>
 		<li><strong>Finance, only if you connect a bank:</strong> through Plaid, account names, types and last four digits, balances, and up to 24 months of transactions for the accounts you choose, plus your choices about categories and recurring charges, and a record of your consent. Your bank sign-in goes to Plaid and never reaches Mailyr.</li>
+		<li><strong>Real estate, only if you add it:</strong> the name, address and values you enter, value estimates, and which loans are on the property.</li>
 	</ul>
 
 	<h2>Google user data</h2>
@@ -48,6 +49,7 @@
 		<li><strong>Supabase</strong> provides sign-in and the database.</li>
 		<li><strong>Google</strong> and your other mail providers receive the actions and messages you send to your mailbox.</li>
 		<li><strong>Plaid</strong> connects your banks, if you use Finance. See <a href="https://plaid.com/legal/">Plaid's privacy policy</a>.</li>
+		<li><strong>RentCast</strong> estimates what a property is worth, only for properties where you turn that on. It receives the property's address and nothing else about you. See <a href="https://www.rentcast.io/privacy">RentCast's privacy policy</a>.</li>
 		<li><strong>Google Fonts</strong> serves the typefaces, so your browser contacts Google when pages load.</li>
 	</ul>
 	<p>
@@ -74,6 +76,7 @@
 		<li>Disconnecting a mailbox on the Accounts page deletes its stored credentials and cached headers from Mailyr. It deletes nothing at your mail provider. Blocked senders, the unsubscribe log and calendar events stay with your account.</li>
 		<li>You can also withdraw Mailyr's access to Gmail in your <a href="https://myaccount.google.com/permissions">Google Account permissions</a>.</li>
 		<li>Disconnecting a bank ends the connection at Plaid and deletes its accounts and transactions from Mailyr.</li>
+		<li>Removing a property deletes its address and recorded values from Mailyr.</li>
 		<li>To delete your Mailyr account and everything in it, or to ask for a copy of your data, write to <a href="mailto:eric@mailyr.io">eric@mailyr.io</a>.</li>
 	</ul>
 

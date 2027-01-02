@@ -1,6 +1,7 @@
 import { balanceHistory, netWorthHistory, totals } from '#lib/finance/balances.ts';
 import { categoryOf } from '#lib/finance/categories.ts';
 import { addDays, localToday } from '#lib/finance/dates.ts';
+import { estimateDue } from '#lib/finance/property.ts';
 import { detectRecurring } from '#lib/finance/recurring.ts';
 import { loadLedger } from '#lib/server/finance/ledger.ts';
 import type { PageServerLoad } from './$types';
@@ -26,12 +27,27 @@ export const load: PageServerLoad = async (event) => {
 		.sort((a, b) => a.next.localeCompare(b.next))
 		.map((s) => ({ key: s.key, merchant: s.merchant, amount: s.amount, currency: s.currency, next: s.next < today ? today : s.next, variable: s.variable }));
 
+	// Without real estate, the loans secured by it go too.
+	const other = ledger.accounts.filter((a) => !a.property_id);
+	const otherHistories = histories.filter((h) => !h.account.property_id);
+	/** Net worth by day is only meaningful when something in it has a past to work back from. */
+	const moves = histories.some((h) => h.account.type === 'depository' || h.account.type === 'credit');
+	const revalued = ledger.properties.some((p) => !p.hidden && p.values.length > 1);
+
 	return {
 		today,
 		days: DAYS,
-		totals: totals(ledger.accounts),
-		/** Net worth by day; only meaningful when some account has transactions to work back from. */
-		trend: histories.some((h) => h.account.type === 'depository' || h.account.type === 'credit') ? netWorthHistory(histories, today, DAYS) : [],
+		all: {
+			totals: totals(ledger.accounts, ledger.properties),
+			trend: moves || revalued ? netWorthHistory(histories, today, DAYS, ledger.properties) : []
+		},
+		withoutRealEstate: {
+			totals: totals(other),
+			trend: moves ? netWorthHistory(otherHistories, today, DAYS) : []
+		},
+		properties: ledger.properties,
+		/** Properties whose monthly RentCast estimate should be refreshed now. */
+		estimatesDue: ledger.demo ? [] : ledger.properties.filter((p) => p.auto_estimate && !p.hidden && estimateDue(p, true)).map((p) => p.id),
 		accounts: ledger.accounts.map((a) => ({
 			...a,
 			institution: institution.get(a.item_id) ?? '',

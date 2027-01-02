@@ -2,7 +2,6 @@
 // database — or, in development, from the sample ledger.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Cookies } from '@sveltejs/kit';
-import { dev } from '$app/env';
 import { cancelGuide } from '#lib/finance/cancel.ts';
 import { isCategoryId } from '#lib/finance/categories.ts';
 import { localToday } from '#lib/finance/dates.ts';
@@ -10,12 +9,12 @@ import { domainOf } from '#lib/finance/merchant.ts';
 import type { MailSignal, RecurringStream } from '#lib/finance/recurring.ts';
 import type { FinanceAccount, Ledger, RecurringState, Txn } from '#lib/finance/types.ts';
 import { check, DbError } from '../db-error.ts';
-import { demoLedger } from './demo.ts';
+import { demoLedger, isDemo } from './demo.ts';
 import { listItems } from './items.ts';
+import { demoProperties, listProperties } from './properties.ts';
 
-const DEMO_COOKIE = 'mailyr_finance_demo';
 const PAGE = 1000;
-const ACCOUNT_COLUMNS = 'id, item_id, name, nickname, mask, type, subtype, current_balance, credit_limit, currency, hidden';
+const ACCOUNT_COLUMNS = 'id, item_id, name, nickname, mask, type, subtype, current_balance, credit_limit, currency, hidden, property_id';
 const TXN_COLUMNS = 'id, account_id, date, name, merchant, merchant_key, amount, currency, pending, pfc_primary, pfc_detailed, website, channel';
 
 type Context = { locals: App.Locals; cookies: Cookies };
@@ -28,17 +27,6 @@ const demoStore = {
 	/** Account id → the name the user gave it. */
 	names: {} as Record<string, string>
 };
-
-/** Sample data is a development aid: `/finance?demo=1` turns it on, `?demo=0` off. */
-export function isDemo(cookies: Cookies): boolean {
-	return dev && cookies.get(DEMO_COOKIE) === '1';
-}
-
-export function setDemo(cookies: Cookies, on: boolean) {
-	if (!dev) return;
-	if (on) cookies.set(DEMO_COOKIE, '1', { path: '/', httpOnly: true, sameSite: 'lax' });
-	else cookies.delete(DEMO_COOKIE, { path: '/' });
-}
 
 async function allTransactions(sb: SupabaseClient, accountIds: string[]): Promise<Txn[]> {
 	if (!accountIds.length) return [];
@@ -65,11 +53,13 @@ async function allTransactions(sb: SupabaseClient, accountIds: string[]): Promis
 export async function loadLedger({ locals, cookies }: Context): Promise<Ledger> {
 	if (isDemo(cookies)) {
 		const demo = demoLedger(localToday());
-		const accounts = demo.accounts.map((a) => ({ ...a, name: demoStore.names[a.id] ?? a.name, hidden: demoStore.hidden.has(a.id) }));
+		const { properties, links } = demoProperties();
+		const accounts = demo.accounts.map((a) => ({ ...a, property_id: links[a.id] ?? null, name: demoStore.names[a.id] ?? a.name, hidden: demoStore.hidden.has(a.id) }));
 		const visible = new Set(accounts.filter((a) => !a.hidden).map((a) => a.id));
 		return {
 			items: demo.items,
 			accounts,
+			properties,
 			transactions: demo.transactions.filter((t) => visible.has(t.account_id)),
 			categoryRules: { ...demoStore.rules },
 			recurringStates: { ...demoStore.states },
@@ -82,14 +72,15 @@ export async function loadLedger({ locals, cookies }: Context): Promise<Ledger> 
 	} catch (e) {
 		// Finance tables not created (or not up to date) yet: the layout says so; the views get an empty ledger.
 		if (e instanceof DbError && (e.code === 'PGRST205' || e.code === '42P01' || e.code === '42703'))
-			return { items: [], accounts: [], transactions: [], categoryRules: {}, recurringStates: {}, demo: false };
+			return { items: [], accounts: [], properties: [], transactions: [], categoryRules: {}, recurringStates: {}, demo: false };
 		throw e;
 	}
 }
 
 async function storedLedger(sb: SupabaseClient): Promise<Ledger> {
-	const [items, accountsRes, rulesRes, statesRes] = await Promise.all([
+	const [items, properties, accountsRes, rulesRes, statesRes] = await Promise.all([
 		listItems(sb),
+		listProperties(sb),
 		sb.from('finance_accounts').select(ACCOUNT_COLUMNS).order('type').order('name'),
 		sb.from('finance_category_rules').select('merchant_key, category'),
 		sb.from('finance_recurring_states').select('stream_key, state, decided_at')
@@ -104,6 +95,7 @@ async function storedLedger(sb: SupabaseClient): Promise<Ledger> {
 	return {
 		items,
 		accounts,
+		properties,
 		transactions,
 		categoryRules: Object.fromEntries((rulesRes.data ?? []).map((r) => [r.merchant_key, r.category])),
 		recurringStates: Object.fromEntries((statesRes.data ?? []).map((r) => [r.stream_key, { state: r.state as RecurringState, decided_at: r.decided_at }])),
