@@ -188,7 +188,7 @@
 	{/each}
 	{#if importing}
 		<div class="alert" role="status">
-			<span class="hal pulse"></span>
+			<span class="logo pulse"></span>
 			<span>Importing transaction history. Older months arrive over the next few minutes.</span>
 		</div>
 	{/if}
@@ -198,7 +198,7 @@
 	{:else if finance.migrated}
 		<section class="panel">
 			<div class="empty-state">
-				<span class="hal" style="--hal-size: 34px"></span>
+				<span class="logo" style="--logo-size: 34px"></span>
 				<p>No accounts connected.</p>
 				{#if canConnect}
 					<button class="btn btn-primary" onclick={() => link()} disabled={linking}><Icon name="account_balance" /> Connect a bank</button>

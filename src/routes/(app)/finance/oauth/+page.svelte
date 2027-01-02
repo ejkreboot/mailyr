@@ -20,5 +20,5 @@
 {#if error}
 	<div class="alert alert-error"><Icon name="error" /> <span class="grow">{error}</span> <a class="btn btn-sm" href="/finance">Back</a></div>
 {:else}
-	<div class="alert" role="status"><span class="hal pulse"></span> <span>Finishing the bank connection…</span></div>
+	<div class="alert" role="status"><span class="logo pulse"></span> <span>Finishing the bank connection…</span></div>
 {/if}

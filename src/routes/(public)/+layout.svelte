@@ -7,7 +7,7 @@
 <div class="site">
 	<header class="spread">
 		<a class="row" href="/">
-			<span class="hal" style="--hal-size: 18px"></span>
+			<span class="logo" style="--logo-size: 18px"></span>
 			<span class="display">Mailyr</span>
 		</a>
 		<a class="btn" href="/login">Sign in</a>

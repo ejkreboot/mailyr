@@ -90,7 +90,7 @@
 	{#if !s}
 		<div class="panel">
 			<div class="empty-state">
-				<span class="hal" style="--hal-size: 34px"></span>
+				<span class="logo" style="--logo-size: 34px"></span>
 				<p>No mail from <span class="mono">{data.address}</span> in your inbox, archive or spam.</p>
 				<a class="btn" href="/senders">Back to senders</a>
 			</div>

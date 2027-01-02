@@ -43,7 +43,7 @@
 
 	{#if data.accounts.length === 0}
 		<div class="panel empty-state">
-			<span class="hal" style="--hal-size: 34px"></span>
+			<span class="logo" style="--logo-size: 34px"></span>
 			<p>Connect a mailbox before sending mail.</p>
 			<a class="btn btn-primary" href="/accounts">Connect a mailbox</a>
 		</div>

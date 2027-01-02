@@ -39,7 +39,7 @@
 		</div>
 		{#if data.accounts.length === 0}
 			<div class="empty-state">
-				<span class="hal" style="--hal-size: 34px"></span>
+				<span class="logo" style="--logo-size: 34px"></span>
 				<p>No mailboxes yet. Connect one below to begin.</p>
 			</div>
 		{:else}

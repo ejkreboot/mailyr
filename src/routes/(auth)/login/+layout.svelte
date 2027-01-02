@@ -7,7 +7,7 @@
 <main class="login">
 	<section class="stack card">
 		<div class="row brand">
-			<span class="hal" style="--hal-size: 22px"></span>
+			<span class="logo" style="--logo-size: 22px"></span>
 			<span class="display wordmark">Mailyr</span>
 		</div>
 

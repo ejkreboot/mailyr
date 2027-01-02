@@ -18,7 +18,7 @@
  *  Forms      .field (wraps label + .input/.select/.textarea) .input-code .hint .checkbox
  *  Data       .badge .badge-accent .badge-ok .badge-warn .badge-danger .count
  *             .list .list-item (.unread .selected) .table
- *  Feedback   .alert .alert-error .alert-ok .empty-state .spinner .hal (HAL eye) .qr
+ *  Feedback   .alert .alert-error .alert-ok .empty-state .spinner .logo (the mark) .qr
  *  Figures    .stat-grid .stat .stat-value .stat-note .figure .delta .meter
  *  Charts     .chart .chart-tip .chart-key .legend (marks use --chart / --chart-muted)
  *  Page       .page .page-header .page-title .toolbar
@@ -104,17 +104,16 @@
 	--screen-frame: #07080a;
 	--screen-text: #f4f6fa;
 	--screen-line: rgb(244 246 250 / 0.22);
-	--cabinet: linear-gradient(155deg, #cdd1d8, #8a909c 52%, #b0b5be);
-	--cabinet-light: rgb(255 255 255 / 0.6);
-	--cabinet-bay: #0b0c0f;
-	--cabinet-slat: #5f6572;
-	--cabinet-lamp: #4a505c;
+
+	/* The mark: white ring on dark, black ring on light */
+	--logo: url('../assets/mailyr-white.svg');
 	--measure: 68ch;
 }
 
 @media (prefers-color-scheme: light) {
 	:root {
 		color-scheme: light;
+		--logo: url('../assets/mailyr-black.svg');
 		/* Discovery One interior: white panels, black screens */
 		--bg: #f3f4f6;
 		--bg-elevated: #ffffff;
@@ -709,35 +708,17 @@ a.card:hover,
 	}
 }
 
-/* HAL 9000 eye. Size with --hal-size. Add .pulse while working. */
-.hal {
-	--hal-size: 14px;
+/* The Mailyr mark. Size with --logo-size. Add .pulse while working. */
+.logo {
+	--logo-size: 14px;
 	display: inline-block;
 	flex: none;
-	width: var(--hal-size);
-	height: var(--hal-size);
-	border-radius: 50%;
-	background: radial-gradient(
-		circle at 50% 50%,
-		#fff6c9 0 6%,
-		#ffcf3a 10%,
-		#ff3b2f 26%,
-		#a3120a 52%,
-		#2a0302 74%,
-		#000 100%
-	);
-	box-shadow: var(--accent-glow);
+	width: var(--logo-size);
+	height: var(--logo-size);
+	background: var(--logo) center / contain no-repeat;
 }
-.hal.pulse {
-	animation: hal-pulse 1.6s ease-in-out infinite;
-}
-@keyframes hal-pulse {
-	50% {
-		box-shadow:
-			0 0 28px rgb(255 59 47 / 0.8),
-			0 0 6px rgb(255 59 47 / 1);
-		filter: brightness(1.2);
-	}
+.logo.pulse {
+	animation: spin 2.4s linear infinite;
 }
 
 /* ── Figures ────────────────────────────────────────────────────── */

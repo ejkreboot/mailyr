@@ -36,7 +36,7 @@
 
 {#if messages.length === 0}
 	<div class="empty-state">
-		<span class="hal" style="--hal-size: 28px"></span>
+		<span class="logo" style="--logo-size: 28px"></span>
 		<p>{empty}</p>
 	</div>
 {:else}

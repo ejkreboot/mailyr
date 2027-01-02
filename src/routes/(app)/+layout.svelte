@@ -80,7 +80,7 @@
 <div class="shell" class:nav-open={navOpen}>
 	<aside class="sidebar">
 		<a class="brand row" href="/mail/inbox">
-			<span class="hal" class:pulse={syncing} style="--hal-size: 18px"></span>
+			<span class="logo" class:pulse={syncing} style="--logo-size: 18px"></span>
 			<span class="display">Mailyr</span>
 		</a>
 
@@ -173,7 +173,7 @@
 	<div class="main">
 		<header class="mobile-bar row">
 			<button class="icon-btn" onclick={() => (navOpen = !navOpen)} aria-label="Menu"><Icon name="menu" /></button>
-			<span class="hal" style="--hal-size: 14px"></span>
+			<span class="logo" style="--logo-size: 14px"></span>
 			<span class="display">Mailyr</span>
 		</header>
 		{@render children()}

@@ -15,12 +15,7 @@
 
 <main class="landing">
 	<section class="hero">
-		<div class="mainframe" aria-hidden="true">
-			<div class="lamps"><i class="on"></i><i class="busy"></i><i></i><i></i></div>
-			<span class="bay"></span>
-			<span class="bay"></span>
-			<span class="bay"></span>
-		</div>
+		<span class="logo" aria-hidden="true"></span>
 
 		<div class="pitch">
 			<h1 class="display">Manage your life in one place.</h1>
@@ -60,58 +55,8 @@
 		gap: var(--space-7);
 	}
 
-	/* A brushed-metal mainframe cabinet: indicator lamps over three recessed vent bays. */
-	.mainframe {
-		flex: none;
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		width: clamp(104px, 12vw, 136px);
-		aspect-ratio: 3 / 4;
-		padding: var(--space-2);
-		border-radius: var(--radius);
-		background: var(--cabinet);
-		box-shadow:
-			var(--shadow),
-			inset 0 1px 0 var(--cabinet-light),
-			inset 0 -1px 0 var(--cabinet-bay);
-	}
-	.lamps {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-1);
-		padding: 2px var(--space-1) 0;
-	}
-	.lamps i {
-		width: 5px;
-		height: 5px;
-		border-radius: var(--radius-pill);
-		background: var(--cabinet-lamp);
-	}
-	.lamps .on {
-		background: var(--accent);
-		box-shadow: 0 0 6px var(--accent);
-	}
-	.lamps .busy {
-		background: var(--cabinet-light);
-		animation: blink 2.4s steps(2, jump-none) infinite;
-	}
-	@keyframes blink {
-		50% {
-			opacity: 0.25;
-		}
-	}
-	/* Slats sit inside the bay's padding, on a dark recess. */
-	.bay {
-		flex: 1;
-		padding: var(--space-1) var(--space-2);
-		border-radius: var(--radius-sm);
-		background:
-			repeating-linear-gradient(to bottom, var(--cabinet-slat) 0 2px, transparent 2px 6px) content-box,
-			linear-gradient(var(--cabinet-bay), var(--cabinet-bay)) border-box;
-		box-shadow:
-			inset 0 1px 2px var(--screen-frame),
-			0 1px 0 var(--cabinet-light);
+	.logo {
+		--logo-size: clamp(104px, 12vw, 136px);
 	}
 
 	.pitch {
@@ -180,9 +125,8 @@
 			flex-direction: column;
 			gap: var(--space-4);
 		}
-		.mainframe {
-			width: 88px;
-			gap: var(--space-1);
+		.logo {
+			--logo-size: 88px;
 		}
 		.screen {
 			padding: var(--space-3);

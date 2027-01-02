@@ -190,7 +190,7 @@
 
 	{#if progress}
 		<div class="alert" role="status">
-			<span class="hal pulse"></span>
+			<span class="logo pulse"></span>
 			<span>{progress.label}&hellip; <span class="mono">{progress.done} / {progress.total}</span></span>
 		</div>
 	{/if}
@@ -277,7 +277,7 @@
 
 		{#if data.senders.length === 0}
 			<div class="empty-state">
-				<span class="hal" style="--hal-size: 34px"></span>
+				<span class="logo" style="--logo-size: 34px"></span>
 				{#if data.stats.senders === 0}
 					<p>No mail yet. <a href="/accounts">Connect a mailbox</a> and your senders will appear here.</p>
 				{:else}
